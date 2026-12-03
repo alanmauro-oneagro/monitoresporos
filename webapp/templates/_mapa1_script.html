@@ -150,7 +150,7 @@
         if (altura > 480) { largura = Math.round(largura * 480 / altura); altura = 480; }
         var limites = L.latLngBounds([bb[1], bb[0]], [bb[3], bb[2]]);
         doencasDaSelecao(culturas, sites).forEach(function (en) {
-            quadros.push({ en: en, url: quadroDaDoenca(en, lista, uniao, caixaProj, largura, altura), limites: limites, lista: lista });
+            quadros.push({ en: en, url: quadroDaDoenca(en, lista, uniao, caixaProj, largura, altura), limites: limites, lista: lista, uniao: uniao });
         });
     }
 
@@ -159,7 +159,7 @@
             rotuloAtual.textContent = 'Nenhuma doença para as culturas/estações escolhidas';
             contadorAtual.textContent = '';
             if (overlay) { map.removeLayer(overlay); overlay = null; }
-            pontos.clearLayers();
+            pontos.clearLayers(); contornoDe = null;
             return;
         }
         indice = (i + quadros.length) % quadros.length;
@@ -168,18 +168,16 @@
         contadorAtual.textContent = (indice + 1) + ' de ' + quadros.length;
         if (!overlay) overlay = L.imageOverlay(q.url, q.limites, { pane: 'm1Doencas', opacity: 0.75, interactive: false }).addTo(map);
         else { overlay.setUrl(q.url); overlay.setBounds(q.limites); }
-        pontos.clearLayers();
-        q.lista.forEach(function (e) {
-            var l = d.leituras[e.site];
-            if (!l) return;
-            var cor = CORES[NIVEL[l.status] || 0];
-            L.circleMarker([e.lat, e.lon], { pane: 'm1Doencas', radius: 6, color: '#fff', weight: 2,
-                fillColor: 'rgb(' + cor.join(',') + ')', fillOpacity: 1 })
-                .bindTooltip(e.nome + '<br>' + d.nome + ': ' + ({ Normal: 'Baixo', Atencao: 'Médio', Perigo: 'Alto' }[l.status] || l.status) +
-                    (l.valor !== null && l.valor !== undefined ? ' (' + String(l.valor).replace('.', ',') + ')' : '') + '<br>Leitura de ' + l.data)
-                .addTo(pontos);
-        });
+        // Sem pinos nem pontos (pedido do Alan, 03/12/2026): so' o contorno da uniao dos raios -- onde dois raios se
+        // encontram fica so' a borda de fora.
+        if (contornoDe !== q.uniao) {
+            pontos.clearLayers();
+            L.geoJSON(q.uniao, { pane: 'm1Doencas', interactive: false,
+                style: { color: '#0b5d1e', weight: 2, opacity: 0.9, fill: false } }).addTo(pontos);
+            contornoDe = q.uniao;
+        }
     }
+    var contornoDe = null;
     function tocar() {
         clearInterval(timer);
         if (!pausado && quadros.length > 1) timer = setInterval(function () { mostrar(indice + 1); }, 2000);
@@ -193,7 +191,7 @@
     function desligarDoencas() {
         clearInterval(timer);
         if (overlay) { map.removeLayer(overlay); overlay = null; }
-        map.removeLayer(pontos);
+        map.removeLayer(pontos); pontos.clearLayers(); contornoDe = null;
         rotuloAtual.textContent = '-';
         contadorAtual.textContent = '';
     }

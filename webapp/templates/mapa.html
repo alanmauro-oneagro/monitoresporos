@@ -765,6 +765,7 @@
     // celular passa a precisar de 2 toques (1o abre o tooltip, 2o navega).
     var ultimoTooltipAberto = null;
     sites.forEach(function (site) {
+        if ({{ 'true' if mapa1 else 'false' }}) return;  // Mapa 1 sem pinos (pedido do Alan, 03/12/2026)
         var icone;
         if (site.tipo === 'clima') {
             icone = climaIcon;
