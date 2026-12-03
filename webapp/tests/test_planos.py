@@ -4,6 +4,7 @@ liberado na hora e preco/abas editaveis pelo Master.
 Rodar a partir de webapp/:  python -m unittest tests.test_planos
 """
 import json
+from datetime import datetime
 import os
 import sys
 import tempfile
@@ -2485,3 +2486,76 @@ class AtualizarChuva24hTest(unittest.TestCase):
         self.assertEqual(estacoes, [("BR", "A917", "MT")])
         self.assertEqual(progresso[-1], 1.0)
         self.assertNotIn("Zzz Faz A", webapp._weather_cache)
+
+
+class GradeChuvaCompartilhadaTest(unittest.TestCase):
+    """Chuva do Mapa por ponto, 1x por dia e compartilhada (03/12/2026): a cota diaria da Open-Meteo estourava e o
+    mapa ficava parado no ultimo dia guardado."""
+
+    def setUp(self):
+        import weather_forecast as wf
+        self.wf = wf
+        self.salvar = mock.patch.object(wf, "_salvar")
+        self.salvar.start()
+        self.addCleanup(self.salvar.stop)
+        wf._carregar()
+        wf._store["grade_pontos"] = {}
+        wf._store["grade_meta"] = {}
+
+    def _resposta(self, pedidos, inicio="2026-12-03"):
+        def abrir(url, timeout=None):
+            pedidos.append(url)
+            from urllib.parse import urlparse, parse_qs
+            q = parse_qs(urlparse(url).query)
+            n = len(q["latitude"][0].split(","))
+            dias = [f"2026-12-{d:02d}" for d in range(int(inicio[-2:]), int(inicio[-2:]) + 7)]
+            return [{"latitude": 0, "longitude": 0, "daily": {"time": dias, "precipitation_sum": [1, 2, 3, 4, 5, 6, 7]}}
+                    for _ in range(n)]
+        return abrir
+
+    def test_busca_uma_vez_por_dia_e_compartilha_pontos(self):
+        wf = self.wf
+        pedidos = []
+        hoje = datetime(2026, 12, 3, 10, 0)
+        with mock.patch.object(wf, "_abrir_json", side_effect=self._resposta(pedidos)), \
+                mock.patch.object(wf, "_agora_cuiaba", return_value=hoje):
+            a = wf.get_rain_forecast_grid([-12.0, -13.0], [-55.0, -56.0])
+            b = wf.get_rain_forecast_grid([-13.0, -14.0], [-56.0, -57.0])
+            c = wf.get_rain_forecast_grid([-12.0, -14.0], [-55.0, -57.0])
+        self.assertEqual(len(pedidos), 2)  # 2o pedido so' busca o ponto novo; o 3o nao busca nada
+        self.assertEqual(a[0]["chuva_mm_por_dia"], [1, 2, 3, 4, 5, 6])
+        self.assertEqual([p["lat"] for p in c], [-12.0, -14.0])
+        self.assertTrue(all(len(p["chuva_mm_por_dia"]) == 6 for p in b + c))
+
+    def test_dia_seguinte_busca_de_novo_e_falha_mostra_o_que_tem(self):
+        wf = self.wf
+        pedidos = []
+        with mock.patch.object(wf, "_abrir_json", side_effect=self._resposta(pedidos)), \
+                mock.patch.object(wf, "_agora_cuiaba", return_value=datetime(2026, 12, 3, 10, 0)):
+            wf.get_rain_forecast_grid([-12.0], [-55.0])
+        # dia seguinte, Open-Meteo recusando (cota): mostra os dias que restam e nao tenta de novo por 30 min
+        erro = mock.Mock(side_effect=RuntimeError("Daily API request limit exceeded"))
+        with mock.patch.object(wf, "_abrir_json", erro), \
+                mock.patch.object(wf, "_agora_cuiaba", return_value=datetime(2026, 12, 4, 10, 0)):
+            r = wf.get_rain_forecast_grid([-12.0], [-55.0])
+            wf.get_rain_forecast_grid([-12.0], [-55.0])
+        self.assertEqual(r[0]["chuva_mm_por_dia"], [2, 3, 4, 5, 6, 7])
+        self.assertEqual(erro.call_count, 1)
+
+    def test_historico_de_92_dias_so_na_primeira_busca(self):
+        wf = self.wf
+        urls = []
+
+        def abrir(url, timeout=None):
+            urls.append(url)
+            return {"hourly": {"time": ["2026-12-03T10:00"], "temperature_2m": [25], "relative_humidity_2m": [80],
+                               "precipitation": [0], "wind_direction_10m": [0]},
+                    "daily": {k: [1] for k in wf._DAILY_CAMPOS.split(",")}, "utc_offset_seconds": -14400}
+        wf._store["pontos"].pop(wf._chave(-30.5, -60.5), None)
+        with mock.patch.object(wf, "_abrir_json", side_effect=abrir), \
+                mock.patch.object(wf, "_chuva_media_modelos", return_value={}):
+            wf._ponto(-30.5, -60.5, salvar=False)
+            wf._store["pontos"][wf._chave(-30.5, -60.5)]["dia"] = "outra janela"
+            wf._ponto(-30.5, -60.5, salvar=False)
+        self.assertIn("past_days=92", urls[0])
+        self.assertIn("past_days=3", urls[-1])

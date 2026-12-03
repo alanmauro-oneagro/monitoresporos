@@ -1411,6 +1411,15 @@ site tem que entrar la'.
   existindo pro calculo de risco.
   Leitura guardada sem a chave `chuva_modelos` (formato antigo) e' buscada de novo na hora, sem esperar a
   proxima janela; falha na media dos modelos mantem a media anterior.
+- **Chuva do Mapa travada no ultimo dia = cota da Open-Meteo** (pedido do Alan, 03/12/2026): a API gratuita tem
+  limite DIARIO ("Daily API request limit exceeded"; cada ponto de grade conta 1 chamada e chamada com mais de 2 semanas
+  de dados conta como varias). Cada conjunto de pontos (paises ligados + grade fina em volta das fazendas de CADA
+  usuario) era uma grade propria buscada 3x/dia, e o `_ponto` pedia 92 dias de historico toda vez -- a cota estourava, a
+  busca falhava e o mapa so' tinha o ultimo dia da grade velha. Agora: grade POR PONTO compartilhada
+  (`weather_forecast.TIPOS_GRADE`, store `grade_pontos[tipo][lat,lon]` = {dia, inicio, valores, pedido_em}; `_grade_diaria`
+  registra os pontos, busca so' os sem o dado de HOJE -- 1x por dia --, devolve na ordem pedida; ponto sem pedido ha' 3
+  dias sai; falha = espera 30 min, `grade_meta`; rodada `_atualizar_pontos_da_grade`; progresso por tipo) e `_ponto` com
+  `past_days` 92 so' na 1a busca (depois 3). Teste `GradeChuvaCompartilhadaTest`.
 - **Paises na chuva do Mapa** (pedido do Alan, 13/11/2026): `countries.paises_com_estacoes()` = pais com
   provedor de estacao integrado (nao `sem_estacoes`; Chile so' com credencial DMC), SEM consultar o catalogo
   na hora -- antes a Bolivia sumia da previsao de chuva quando o servidor do SENAMHI Bolivia caia (502; o

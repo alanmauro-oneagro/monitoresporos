@@ -1,7 +1,6 @@
 """Clima atual e previsao de chuva via Open-Meteo (https://open-meteo.com/) --
 gratuito, sem necessidade de conta ou API key, usando a latitude/longitude de
 cada estacao (ja vem no spore_counts.csv, uma por fazenda)."""
-import hashlib
 import json
 import os
 import threading
@@ -88,7 +87,9 @@ def _carregar():
         except (OSError, ValueError):
             _store = {}
         _store.setdefault("pontos", {})
-        _store.setdefault("grades", {})
+        _store.pop("grades", None)  # formato antigo (uma grade por conjunto de pontos, 3x/dia) -- 03/12/2026
+        _store.setdefault("grade_pontos", {})
+        _store.setdefault("grade_meta", {})
         _store.setdefault("estacoes", {})
         _store.setdefault("previsoes", {})
         _store.setdefault("ultima_rodada", None)
@@ -147,7 +148,9 @@ def _ponto(lat, lon, salvar=True):
     params = {
         "latitude": lat, "longitude": lon,
         "hourly": _HOURLY_CAMPOS, "daily": _DAILY_CAMPOS,
-        "past_days": 92, "forecast_days": 7, "timezone": "auto",
+        # 92 dias so' na 1a busca; depois o historico ja' esta' guardado e bastam 3 (cota diaria da Open-Meteo:
+        # cada chamada com mais de 2 semanas de dados conta como varias -- 03/12/2026).
+        "past_days": 3 if (registro or {}).get("horas") else 92, "forecast_days": 7, "timezone": "auto",
     }
     url = f"{OPEN_METEO_URL}?{urllib.parse.urlencode(params)}"
     try:
@@ -428,18 +431,9 @@ def atualizar_todos(coordenadas, estacoes=()):
         vistas.add(f"{country_code}:{codigo}")
         _estacao(country_code, codigo, uf, salvar=False)
         previsao_estacao(country_code, codigo)
-    # Grades de chuva/nuvens dos mapas ja' pedidas -- busca agora, pra'
-    # quem abrir o mapa nao esperar pela Open-Meteo.
-    corte = (_agora_cuiaba().date() - timedelta(days=3)).isoformat()
-    with _lock:
-        # So' grade que alguem abriu nos ultimos 3 dias -- senao uma grade
-        # abandonada seria rebuscada 3x por dia pra sempre.
-        grades = [
-            g for g in _store["grades"].values()
-            if g.get("lats") and g.get("dia") != janela_de_leitura() and g.get("pedida_em", "") >= corte
-        ]
-    for g in grades:
-        _grade_diaria(g["tipo"], g["lats"], g["lons"], g["campo_daily"], g["campo_saida"], salvar=False, pela_rodada=True)
+    # Pontos das grades de chuva/nuvens dos mapas pedidos nos ultimos 3 dias -- 1x por dia (03/12/2026).
+    for tipo in list(TIPOS_GRADE):
+        _atualizar_pontos_da_grade(tipo, salvar=False)
     with _lock:
         _store["ultima_rodada"] = janela_de_leitura()
         _salvar()
@@ -605,17 +599,6 @@ def get_weather_forecast_interpolado(coords_list):
     }
 
 
-def _resultado_vigente(registro):
-    """Grade guardada sem os dias que ja passaram -- quando a leitura e' de
-    uma janela anterior (falha na atual), o 1o dia dela pode ser ontem."""
-    resultado = (registro or {}).get("resultado") or []
-    inicio, campo = (registro or {}).get("inicio"), (registro or {}).get("campo_saida")
-    if not resultado or not campo:
-        return resultado
-    atraso = max(0, (_agora_cuiaba().date() - datetime.fromisoformat(inicio).date()).days) if inicio else 0
-    return [{**p, campo: (p.get(campo) or [])[atraso:atraso + DIAS_GRADE]} for p in resultado]
-
-
 # Limite da Open-Meteo gratuita: 600 chamadas/minuto, e cada ponto de uma
 # grade em lote conta como uma chamada -- grade maior que isso vai em lotes,
 # esperando a janela de 1 minuto liberar entre um e outro.
@@ -644,163 +627,156 @@ def _aguardar_cota_minuto(pontos):
 _grade_progresso = {}  # chave -> {"feitos", "total", "lote_desde"}
 
 
-def _chave_grade(tipo, lats, lons):
-    assinatura = json.dumps([[round(float(v), 3) for v in lats], [round(float(v), 3) for v in lons]])
-    return f"{tipo}:{hashlib.sha1(assinatura.encode()).hexdigest()}"
-
-
-def progresso_grade(tipo, lats, lons):
-    """Porcentagem (0-99) da busca em andamento da grade, ou None se nao ha'
-    busca. Cada lote leva ~1 min (limite da Open-Meteo), entao o tempo dentro
-    do lote tambem conta, ate' 95% dele."""
-    p = _grade_progresso.get(_chave_grade(tipo, lats, lons))
+def progresso_grade(tipo, lats=None, lons=None):
+    """Porcentagem (0-99) da busca em andamento da grade `tipo`, ou None se nao ha' busca. Cada lote leva ~1 min
+    (limite da Open-Meteo), entao o tempo dentro do lote tambem conta, ate' 95% dele."""
+    p = _grade_progresso.get(tipo)
     if not p or not p["total"]:
         return None
     dentro = min((time.monotonic() - p["lote_desde"]) / 60.0, 0.95)
     return min(99, int((p["feitos"] + dentro) / p["total"] * 100))
 
 
-def _buscar_grade_em_lotes(lats, lons, campo_daily, chave=None):
-    resultados = []
-    total = -(-len(lats) // GRADE_LOTE_PONTOS)
-    if chave:
-        _grade_progresso[chave] = {"feitos": 0, "total": total, "lote_desde": time.monotonic()}
-    try:
-        return _buscar_lotes(lats, lons, campo_daily, chave, resultados)
-    finally:
-        if chave:
-            _grade_progresso.pop(chave, None)
+# Grades dos mapas POR PONTO, compartilhadas (03/12/2026): antes cada conjunto de pontos (paises ligados, grade fina
+# em volta das fazendas de CADA usuario) era uma grade propria buscada 3x por dia -- estourava a cota diaria gratuita
+# da Open-Meteo e o mapa ficava parado no ultimo dia guardado. Agora cada ponto e' buscado 1x por dia e serve a todos.
+TIPOS_GRADE = {"chuva": ("precipitation_sum", "chuva_mm_por_dia"), "nuvens": ("cloud_cover_mean", "nuvens_pct_por_dia")}
+GRADE_FALHA_ESPERA = 1800  # falhou (ex.: cota estourada) = tenta de novo so' depois de 30 min
 
 
-def _buscar_lotes(lats, lons, campo_daily, chave, resultados):
-    for i in range(0, len(lats), GRADE_LOTE_PONTOS):
-        lote_lats, lote_lons = lats[i:i + GRADE_LOTE_PONTOS], lons[i:i + GRADE_LOTE_PONTOS]
-        params = {
-            "latitude": ",".join(str(v) for v in lote_lats),
-            "longitude": ",".join(str(v) for v in lote_lons),
-            "daily": campo_daily,
-            # 1 dia de folga: entre a meia-noite e a leitura das 04:45 (ou se a leitura
-            # falhar) a grade guardada e' de ontem e perde o 1o dia -- com 7, ainda
-            # sobram os 6 dias do mapa (pedido do Alan, 13/11/2026).
-            "forecast_days": DIAS_GRADE + 1,
-            "timezone": "auto",
-        }
-        for tentativa in range(3):
-            _aguardar_cota_minuto(len(lote_lats))
-            try:
-                lote = _abrir_json(f"{OPEN_METEO_URL}?{urllib.parse.urlencode(params)}", timeout=45)
-                break
-            except Exception as exc:
-                print(f"[grade] lote {i // GRADE_LOTE_PONTOS + 1} ({len(lote_lats)} pontos) falhou: {exc}", flush=True)
-                if tentativa == 2:
-                    raise
-                time.sleep(65)
-        resultados.extend(lote if isinstance(lote, list) else [lote])
-        if chave in _grade_progresso:
-            _grade_progresso[chave].update(feitos=i // GRADE_LOTE_PONTOS + 1, lote_desde=time.monotonic())
-    return resultados
+def _chave_ponto_grade(lat, lon):
+    return f"{round(float(lat), 3)},{round(float(lon), 3)}"
 
 
-GRADE_RETENTATIVA_SEGUNDOS = 180
+def _valores_vigentes(entrada, hoje):
+    """Valores do dia de hoje em diante (entrada de outro dia perde os dias que ja' passaram)."""
+    valores, inicio = entrada.get("valores") or [], entrada.get("inicio")
+    atraso = max(0, (hoje - datetime.fromisoformat(inicio).date()).days) if inicio else 0
+    return valores[atraso:atraso + DIAS_GRADE]
 
 
-def _grade_pronta(registro, dia):
-    """Leitura da janela ja feita -- ou falhou ha pouco nesta janela. Sem
-    nenhum resultado guardado (grade nova), a falha so' segura 3 min:
-    senao o mapa ficava vazio ate' o proximo horario de leitura."""
-    if not registro:
-        return False
-    if registro.get("dia") == dia:
-        return True
-    if not _falhou_ha_pouco(registro):
-        return False
-    return bool(registro.get("resultado")) or time.time() - registro.get("falha_em", 0) < GRADE_RETENTATIVA_SEGUNDOS
+def _montar_grade(tipo, lats, lons, campo_saida):
+    hoje = _agora_cuiaba().date()
+    with _lock:
+        cache = _carregar()["grade_pontos"].get(tipo, {})
+        saida, algum = [], False
+        for lat, lon in zip(lats, lons):
+            entrada = cache.get(_chave_ponto_grade(lat, lon))
+            valores = _valores_vigentes(entrada, hoje) if entrada else []
+            algum = algum or bool(valores)
+            saida.append({"lat": lat, "lon": lon, campo_saida: valores})
+    return saida, algum
 
 
-def _grade_diaria(tipo, lats, lons, campo_daily, campo_saida, salvar=True, pela_rodada=False, esperar=True):
-    """Grade em lote (camadas de nuvens/chuva dos mapas) -- uma chamada
-    Open-Meteo pra todos os pontos, guardada por janela de leitura: a mesma
-    grade so' e' buscada 1x por janela (cada ponto da grade conta como uma
-    chamada pro limite da Open-Meteo, entao isso pesava muito). A grade
-    pedida fica guardada (lats/lons) e a rodada das 04:45/11:45/17:45 ja'
-    busca de novo sozinha (`atualizar_todos`) -- quem abre o mapa nao
-    espera pela Open-Meteo. Em falha, devolve a ultima grade boa, sem
-    aviso na tela (pedido do usuario, 16/10/2026)."""
-    chave = _chave_grade(tipo, lats, lons)
-    dia = janela_de_leitura()
+def _faltando_hoje(tipo, lats, lons):
     hoje = _agora_cuiaba().date().isoformat()
     with _lock:
-        registro = _carregar()["grades"].get(chave)
-        if registro and not pela_rodada:
-            registro["pedida_em"] = hoje
-        if _grade_pronta(registro, dia):
-            return _resultado_vigente(registro)
-        busca_lock = _grade_busca_locks.setdefault(chave, threading.Lock())
-    if not esperar:
-        # Pedido de pagina nao fica preso na busca (grade grande leva
-        # minutos, em lotes -- com 4 threads no gunicorn, poucos pedidos
-        # presos derrubavam o site inteiro): busca em segundo plano e devolve
-        # a grade anterior se houver, ou None ("ainda carregando").
-        if not busca_lock.locked():
-            threading.Thread(
-                target=_grade_diaria, args=(tipo, lats, lons, campo_daily, campo_saida), daemon=True
-            ).start()
-        return _resultado_vigente(registro) if (registro or {}).get("resultado") else None
-    # Uma busca por grade de cada vez: quem chega enquanto ela roda (grade
-    # grande leva minutos, ver GRADE_LOTE_PONTOS) espera e usa o resultado.
-    with busca_lock:
-        with _lock:
-            registro = _carregar()["grades"].get(chave)
-            if _grade_pronta(registro, dia):
-                return _resultado_vigente(registro)
-        return _buscar_e_guardar_grade(
-            chave, registro, tipo, lats, lons, campo_daily, campo_saida, salvar, pela_rodada, dia, hoje
-        )
+        cache = _carregar()["grade_pontos"].get(tipo, {})
+        vistos, faltando = set(), []
+        for lat, lon in zip(lats, lons):
+            k = _chave_ponto_grade(lat, lon)
+            if k not in vistos and (cache.get(k) or {}).get("dia") != hoje:
+                vistos.add(k)
+                faltando.append((lat, lon))
+    return faltando
 
 
-def _buscar_e_guardar_grade(chave, registro, tipo, lats, lons, campo_daily, campo_saida, salvar, pela_rodada, dia, hoje):
-    base = {
-        "tipo": tipo, "lats": list(lats), "lons": list(lons), "campo_daily": campo_daily, "campo_saida": campo_saida,
-        "pedida_em": (registro or {}).get("pedida_em", hoje) if pela_rodada else hoje,
-    }
-    try:
-        resultados = _buscar_grade_em_lotes(list(lats), list(lons), campo_daily, chave)
-    except Exception:
-        with _lock:
-            registro = {**(registro or {}), **base, "falha_janela": dia, "falha_em": time.time()}
-            _store["grades"][chave] = registro
-        return _resultado_vigente(registro)
-    saida = []
-    for r in resultados:
-        daily = r.get("daily", {})
-        saida.append({
-            "lat": r.get("latitude"),
-            "lon": r.get("longitude"),
-            campo_saida: daily.get(campo_daily, [])[:DIAS_GRADE + 1],
-        })
-    inicio = ((resultados[0].get("daily") or {}).get("time") or [None])[0] if resultados else None
+def _pode_buscar(tipo):
+    with _lock:
+        meta = _carregar()["grade_meta"].get(tipo) or {}
+    return time.time() - meta.get("falha_em", 0) > GRADE_FALHA_ESPERA
+
+
+def _buscar_pontos_grade(tipo, salvar=True):
+    """Busca os pontos de `tipo` pedidos e sem o dado de hoje, em lotes; cada lote ja' fica guardado (falha no meio
+    nao perde o que veio)."""
+    campo_daily, _ = TIPOS_GRADE[tipo]
+    hoje = _agora_cuiaba().date().isoformat()
     corte = (_agora_cuiaba().date() - timedelta(days=3)).isoformat()
     with _lock:
-        # Grade que ninguem abre ha 3 dias sai do arquivo (e da rodada).
-        grades = {k: v for k, v in _store["grades"].items() if v.get("pedida_em", "") >= corte}
-        grades[chave] = {**base, "dia": dia, "resultado": saida, "inicio": inicio}
-        _store["grades"] = grades
+        cache = _carregar()["grade_pontos"].setdefault(tipo, {})
+        # ponto que ninguem pede ha' 3 dias sai do arquivo (e da busca)
+        for k in [k for k, v in cache.items() if v.get("pedido_em", "") < corte]:
+            del cache[k]
+        faltando = [tuple(float(x) for x in k.split(",")) for k, v in cache.items() if v.get("dia") != hoje]
+    if not faltando:
+        return
+    total = -(-len(faltando) // GRADE_LOTE_PONTOS)
+    _grade_progresso[tipo] = {"feitos": 0, "total": total, "lote_desde": time.monotonic()}
+    try:
+        for n, i in enumerate(range(0, len(faltando), GRADE_LOTE_PONTOS)):
+            lote = faltando[i:i + GRADE_LOTE_PONTOS]
+            params = {
+                "latitude": ",".join(str(p[0]) for p in lote), "longitude": ",".join(str(p[1]) for p in lote),
+                "daily": campo_daily, "forecast_days": DIAS_GRADE + 1, "timezone": "auto",
+            }
+            _aguardar_cota_minuto(len(lote))
+            try:
+                resposta = _abrir_json(f"{OPEN_METEO_URL}?{urllib.parse.urlencode(params)}", timeout=45)
+            except Exception as exc:
+                print(f"[grade {tipo}] lote {n + 1}/{total} ({len(lote)} pontos) falhou: {exc}", flush=True)
+                with _lock:
+                    _store["grade_meta"][tipo] = {"falha_em": time.time(), "erro": str(exc)[:200]}
+                break
+            respostas = resposta if isinstance(resposta, list) else [resposta]
+            with _lock:
+                for (lat, lon), r in zip(lote, respostas):
+                    daily = r.get("daily") or {}
+                    k = _chave_ponto_grade(lat, lon)
+                    cache[k] = {**cache.get(k, {}), "dia": hoje, "inicio": (daily.get("time") or [None])[0],
+                                "valores": (daily.get(campo_daily) or [])[:DIAS_GRADE + 1]}
+            _grade_progresso[tipo].update(feitos=n + 1, lote_desde=time.monotonic())
+    finally:
+        _grade_progresso.pop(tipo, None)
         if salvar:
-            _salvar()
+            with _lock:
+                _salvar()
+
+
+def _atualizar_pontos_da_grade(tipo, salvar=True):
+    busca_lock = _grade_busca_locks.setdefault(tipo, threading.Lock())
+    if not _pode_buscar(tipo) or not busca_lock.acquire(blocking=False):
+        return
+    try:
+        _buscar_pontos_grade(tipo, salvar=salvar)
+    finally:
+        busca_lock.release()
+
+
+def _grade_diaria(tipo, lats, lons, campo_daily, campo_saida, esperar=True):
+    """Grade em lote (camadas de nuvens/chuva dos mapas): registra os pontos pedidos, busca na Open-Meteo so' os que
+    ainda nao tem o dado de hoje e devolve a lista na ordem pedida (ponto sem dado = lista vazia). Com
+    `esperar=False` a busca vai pra segundo plano e, se nenhum ponto tem dado ainda, devolve None ("carregando")."""
+    hoje = _agora_cuiaba().date().isoformat()
+    with _lock:
+        cache = _carregar()["grade_pontos"].setdefault(tipo, {})
+        for lat, lon in zip(lats, lons):
+            cache.setdefault(_chave_ponto_grade(lat, lon), {})["pedido_em"] = hoje
+    if _faltando_hoje(tipo, lats, lons) and _pode_buscar(tipo):
+        if esperar:
+            busca_lock = _grade_busca_locks.setdefault(tipo, threading.Lock())
+            with busca_lock:
+                if _faltando_hoje(tipo, lats, lons):
+                    _buscar_pontos_grade(tipo)
+        else:
+            threading.Thread(target=_atualizar_pontos_da_grade, args=(tipo,), daemon=True).start()
+    saida, algum = _montar_grade(tipo, lats, lons, campo_saida)
+    if not algum and not esperar:
+        return None
     return saida
 
 
 def get_cloud_forecast_grid(lats, lons):
     """Cobertura de nuvens (6 dias) pra uma grade de pontos -- camada de
     nuvens do Mapa Interpolado (ver `_grade_diaria`)."""
-    return _grade_diaria("nuvens", lats, lons, "cloud_cover_mean", "nuvens_pct_por_dia")
+    return _grade_diaria("nuvens", lats, lons, *TIPOS_GRADE["nuvens"])
 
 
 def get_rain_forecast_grid(lats, lons, esperar=True):
     """Chuva acumulada (mm, 6 dias) pra uma grade de pontos -- camada de
     chuva do Mapa/Mapa Interpolado (ver `_grade_diaria`). Com
     `esperar=False`, None enquanto a busca roda em segundo plano."""
-    return _grade_diaria("chuva", lats, lons, "precipitation_sum", "chuva_mm_por_dia", esperar=esperar)
+    return _grade_diaria("chuva", lats, lons, *TIPOS_GRADE["chuva"], esperar=esperar)
 
 
 def _horas_observadas_por_dia(lat, lon, data_inicio, data_fim):
