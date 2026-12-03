@@ -1383,6 +1383,15 @@ site tem que entrar la'.
   (`atualizar_estacao_recente`), em paralelo (85-99%), grava e limpa `_weather_cache`. Antes, entre as leituras das
   04:45/11:45/17:45, as ultimas horas eram a PREVISAO da leitura anterior e a "chuva 24h" ficava parada. Teste
   `AtualizarChuva24hTest`.
+- **Aba "Mapa 1"** (pedido do Alan, 03/12/2026; so' Master, link no menu ao lado de Mapa; rota `mapa_1` `/mapa-1`):
+  a mesma tela do Mapa (`_contexto_mapa()`, usado pelas duas rotas; `mapa.html` com `mapa1=True`) + `_mapa1_painel.html`
+  e `_mapa1_script.html`: (1) "Área de atendimento por assinatura" -- seletor de plano e a uniao dos raios (raio do
+  estado de Planos e Valores, senao o do plano; paises atendidos) como no cartao de Planos e Valores, so' leitura;
+  (2) "Mapa de doenças" -- culturas e estacoes escolhidas (lembradas no navegador, `mapa1.filtros`), uma superficie IDW
+  do nivel de esporos (Baixo/Médio/Alto pela ultima leitura) recortada pela area de atendimento, trocando de doenca a
+  cada 1 s (Pausar/Continuar), com as estacoes coloridas. Doenca entra se tiver leitura nas estacoes escolhidas e for
+  de uma cultura marcada (sem cultura marcada = todas; doenca sem cultura na matriz sempre entra). `window.mapaPrincipal`
+  expoe o mapa do Leaflet. Teste `Mapa1Test`.
 - **Estado primeiro, cidade da lista do IBGE** (pedido do Alan, 13/11/2026): no cadastro (cada Local), em
   Nova/Editar fazenda do app e em "Dados da fazenda" (Gerenciar Clientes) o Estado vem antes e a cidade vira um
   select com os municipios daquela UF (`_cidade_por_estado.html`, incluido em base.html e cliente_base.html: par

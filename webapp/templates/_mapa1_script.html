@@ -1,0 +1,262 @@
+<script src="https://cdn.jsdelivr.net/npm/@turf/turf@6.5.0/turf.min.js"></script>
+<script>
+// Mapa 1 (pedido do Alan, 03/12/2026): area de atendimento por assinatura (mesma regra de Planos e Valores) e o
+// mapa de doencas: para as culturas e estacoes escolhidas, uma superficie de esporos (Baixo/Medio/Alto, IDW entre
+// as estacoes) dentro da area de atendimento, trocando de doenca a cada segundo -- como a previsao de chuva.
+(function () {
+    var map = window.mapaPrincipal;
+    var dados = {{ mapa1_dados | tojson }};
+    if (!map || !dados) return;
+    var COD_UF = { 11: 'RO', 12: 'AC', 13: 'AM', 14: 'RR', 15: 'PA', 16: 'AP', 17: 'TO', 21: 'MA', 22: 'PI', 23: 'CE',
+        24: 'RN', 25: 'PB', 26: 'PE', 27: 'AL', 28: 'SE', 29: 'BA', 31: 'MG', 32: 'ES', 33: 'RJ', 35: 'SP', 41: 'PR',
+        42: 'SC', 43: 'RS', 50: 'MS', 51: 'MT', 52: 'GO', 53: 'DF' };
+    var NIVEL = { Normal: 0, Atencao: 1, Perigo: 2 };
+    var CORES = [[47, 158, 68], [250, 176, 5], [224, 49, 49]];
+    var paisesOk = dados.config.paises;
+    var estacoes = dados.estacoes.filter(function (e) { return !paisesOk || paisesOk.indexOf(e.pais) !== -1; });
+
+    map.createPane('m1Area'); map.getPane('m1Area').style.zIndex = 410;
+    map.createPane('m1Doencas'); map.getPane('m1Doencas').style.zIndex = 420;
+    var camadaArea = L.layerGroup();
+    var camadaDoenca = L.layerGroup();
+    var selPlano = document.getElementById('m1-plano');
+    dados.planos.forEach(function (p) {
+        var o = document.createElement('option');
+        o.value = p.id; o.textContent = p.nome; o.dataset.raio = p.raio;
+        if (p.nome === 'Avançado' || p.nome === 'Premium') o.selected = true;
+        selPlano.appendChild(o);
+    });
+
+    function raioDe(e) {
+        var opt = selPlano.options[selPlano.selectedIndex];
+        return (e.uf && dados.config.raio_uf[e.uf]) || parseFloat((opt && opt.dataset.raio) || '0') || 0;
+    }
+    function uniaoDe(lista) {
+        if (!window.turf) return null;
+        var u = null;
+        lista.forEach(function (e) {
+            var r = raioDe(e);
+            if (!(r > 0)) return;
+            var c = turf.circle([e.lon, e.lat], r, { steps: 64, units: 'kilometers' });
+            u = u ? (turf.union(u, c) || u) : c;
+        });
+        return u;
+    }
+
+    // ---- Area de atendimento ----
+    var toggleArea = document.getElementById('m1-atendimento-toggle');
+    function desenharArea() {
+        camadaArea.clearLayers();
+        var u = uniaoDe(estacoes);
+        var figuras = 0;
+        if (u) {
+            L.geoJSON(u, { pane: 'm1Area', interactive: false,
+                style: { color: '#2f9e44', weight: 2, fillColor: '#69db7c', fillOpacity: 0.3 } }).addTo(camadaArea);
+            figuras = u.geometry.type === 'MultiPolygon' ? u.geometry.coordinates.length : 1;
+        }
+        estacoes.forEach(function (e) {
+            L.circleMarker([e.lat, e.lon], { pane: 'm1Area', radius: 4, color: '#0b5d1e', weight: 2, fillColor: '#2f9e44', fillOpacity: 1 })
+                .bindTooltip(e.nome + (e.uf ? ' (' + e.uf + ')' : '') + ' · ' + String(raioDe(e)).replace('.', ',') + ' km').addTo(camadaArea);
+        });
+        document.getElementById('m1-resumo-atendimento').textContent =
+            estacoes.length + ' estação(ões) · ' + figuras + ' área(s) de atendimento';
+    }
+    toggleArea.addEventListener('change', function () {
+        if (toggleArea.checked) { desenharArea(); camadaArea.addTo(map); } else { map.removeLayer(camadaArea); }
+    });
+
+    // ---- Culturas e estacoes ----
+    var boxCulturas = document.getElementById('m1-culturas');
+    var boxEstacoes = document.getElementById('m1-estacoes');
+    function caixa(pai, valor, rotulo, marcada, nome) {
+        var id = 'm1-' + nome + '-' + pai.children.length;
+        var d = document.createElement('div');
+        d.className = 'form-check mb-0';
+        d.innerHTML = '<input class="form-check-input" type="checkbox" id="' + id + '"' + (marcada ? ' checked' : '') + '>' +
+            '<label class="form-check-label small" for="' + id + '"></label>';
+        d.querySelector('input').value = valor;
+        d.querySelector('label').textContent = rotulo;
+        pai.appendChild(d);
+    }
+    var lembrado = {};
+    try { lembrado = JSON.parse(localStorage.getItem('mapa1.filtros') || '{}') || {}; } catch (e) {}
+    dados.culturas.forEach(function (c) { caixa(boxCulturas, c, c, (lembrado.culturas || []).indexOf(c) !== -1, 'cult'); });
+    estacoes.forEach(function (e) {
+        caixa(boxEstacoes, e.site, e.nome, !lembrado.estacoes || lembrado.estacoes.indexOf(e.site) !== -1, 'est');
+    });
+    function marcados(box) {
+        return Array.from(box.querySelectorAll('input:checked')).map(function (i) { return i.value; });
+    }
+    function lembrar() {
+        try { localStorage.setItem('mapa1.filtros', JSON.stringify({ culturas: marcados(boxCulturas), estacoes: marcados(boxEstacoes) })); } catch (e) {}
+    }
+    document.getElementById('m1-todas').addEventListener('click', function (ev) {
+        ev.preventDefault(); boxEstacoes.querySelectorAll('input').forEach(function (i) { i.checked = true; }); mudouFiltro();
+    });
+    document.getElementById('m1-nenhuma').addEventListener('click', function (ev) {
+        ev.preventDefault(); boxEstacoes.querySelectorAll('input').forEach(function (i) { i.checked = false; }); mudouFiltro();
+    });
+
+    // ---- Mapa de doencas ----
+    var toggleDoencas = document.getElementById('m1-doencas-toggle');
+    var rotuloAtual = document.getElementById('m1-doenca-atual');
+    var botaoPausar = document.getElementById('m1-pausar');
+    var quadros = [], indice = 0, timer = null, pausado = false, overlay = null, pontos = L.layerGroup();
+
+    function doencasDaSelecao(culturas, sites) {
+        return Object.keys(dados.doencas).filter(function (en) {
+            var d = dados.doencas[en];
+            var daCultura = !culturas.length || !d.culturas.length || d.culturas.some(function (c) { return culturas.indexOf(c) !== -1; });
+            return daCultura && sites.some(function (s) { return d.leituras[s]; });
+        });
+    }
+
+    // Superficie IDW do nivel (0 Baixo, 1 Medio, 2 Alto) num canvas em coordenadas projetadas (o imageOverlay do
+    // Leaflet estica a imagem linearmente na projecao), recortada pela area de atendimento.
+    function quadroDaDoenca(en, lista, uniao, caixaProj, largura, altura) {
+        var d = dados.doencas[en];
+        var pts = lista.filter(function (e) { return d.leituras[e.site]; }).map(function (e) {
+            var p = map.options.crs.project(L.latLng(e.lat, e.lon));
+            return { x: p.x, y: p.y, v: NIVEL[d.leituras[e.site].status] || 0 };
+        });
+        var cv = document.createElement('canvas');
+        cv.width = largura; cv.height = altura;
+        var ctx = cv.getContext('2d');
+        var img = ctx.createImageData(largura, altura);
+        var dx = (caixaProj.max.x - caixaProj.min.x) / largura, dy = (caixaProj.max.y - caixaProj.min.y) / altura;
+        for (var py = 0; py < altura; py++) {
+            var y = caixaProj.max.y - (py + 0.5) * dy;
+            for (var px = 0; px < largura; px++) {
+                var x = caixaProj.min.x + (px + 0.5) * dx, soma = 0, pesos = 0, exato = -1;
+                for (var k = 0; k < pts.length; k++) {
+                    var dd = (pts[k].x - x) * (pts[k].x - x) + (pts[k].y - y) * (pts[k].y - y);
+                    if (dd < 1) { exato = pts[k].v; break; }
+                    var w = 1 / dd;
+                    soma += w * pts[k].v; pesos += w;
+                }
+                var v = exato >= 0 ? exato : (pesos ? soma / pesos : 0);
+                var i0 = Math.min(1, Math.floor(v)), t = v - i0;
+                var a = CORES[i0], b = CORES[Math.min(2, i0 + 1)], o = (py * largura + px) * 4;
+                img.data[o] = a[0] + (b[0] - a[0]) * t;
+                img.data[o + 1] = a[1] + (b[1] - a[1]) * t;
+                img.data[o + 2] = a[2] + (b[2] - a[2]) * t;
+                img.data[o + 3] = 170;
+            }
+        }
+        ctx.putImageData(img, 0, 0);
+        // recorte: so' dentro da area de atendimento
+        ctx.globalCompositeOperation = 'destination-in';
+        ctx.beginPath();
+        var polis = uniao.geometry.type === 'MultiPolygon' ? uniao.geometry.coordinates : [uniao.geometry.coordinates];
+        polis.forEach(function (aneis) {
+            aneis.forEach(function (anel) {
+                anel.forEach(function (c, j) {
+                    var p = map.options.crs.project(L.latLng(c[1], c[0]));
+                    var cx = (p.x - caixaProj.min.x) / dx, cy = (caixaProj.max.y - p.y) / dy;
+                    if (j) ctx.lineTo(cx, cy); else ctx.moveTo(cx, cy);
+                });
+                ctx.closePath();
+            });
+        });
+        ctx.fillStyle = '#000';
+        ctx.fill('evenodd');
+        return cv.toDataURL('image/png');
+    }
+
+    function montarQuadros() {
+        quadros = [];
+        var culturas = marcados(boxCulturas), sites = marcados(boxEstacoes);
+        var lista = estacoes.filter(function (e) { return sites.indexOf(e.site) !== -1; });
+        var resumoC = document.getElementById('m1-resumo-culturas'), resumoE = document.getElementById('m1-resumo-estacoes');
+        resumoC.textContent = '-- ' + (culturas.length ? culturas.join(', ') : 'todas');
+        resumoE.textContent = '-- ' + lista.length + ' de ' + estacoes.length;
+        var uniao = uniaoDe(lista);
+        if (!uniao || !lista.length) return;
+        var bb = turf.bbox(uniao);
+        var sw = map.options.crs.project(L.latLng(bb[1], bb[0])), ne = map.options.crs.project(L.latLng(bb[3], bb[2]));
+        var caixaProj = { min: { x: sw.x, y: sw.y }, max: { x: ne.x, y: ne.y } };
+        var largura = 360, altura = Math.max(60, Math.round(largura * (ne.y - sw.y) / Math.max(1, ne.x - sw.x)));
+        if (altura > 480) { largura = Math.round(largura * 480 / altura); altura = 480; }
+        var limites = L.latLngBounds([bb[1], bb[0]], [bb[3], bb[2]]);
+        doencasDaSelecao(culturas, sites).forEach(function (en) {
+            quadros.push({ en: en, url: quadroDaDoenca(en, lista, uniao, caixaProj, largura, altura), limites: limites, lista: lista });
+        });
+    }
+
+    function mostrar(i) {
+        if (!quadros.length) {
+            rotuloAtual.textContent = 'nenhuma doença para as culturas/estações escolhidas';
+            if (overlay) { map.removeLayer(overlay); overlay = null; }
+            pontos.clearLayers();
+            return;
+        }
+        indice = (i + quadros.length) % quadros.length;
+        var q = quadros[indice], d = dados.doencas[q.en];
+        rotuloAtual.textContent = d.nome + ' (' + (indice + 1) + '/' + quadros.length + ')';
+        if (!overlay) overlay = L.imageOverlay(q.url, q.limites, { pane: 'm1Doencas', opacity: 0.75, interactive: false }).addTo(map);
+        else { overlay.setUrl(q.url); overlay.setBounds(q.limites); }
+        pontos.clearLayers();
+        q.lista.forEach(function (e) {
+            var l = d.leituras[e.site];
+            if (!l) return;
+            var cor = CORES[NIVEL[l.status] || 0];
+            L.circleMarker([e.lat, e.lon], { pane: 'm1Doencas', radius: 6, color: '#fff', weight: 2,
+                fillColor: 'rgb(' + cor.join(',') + ')', fillOpacity: 1 })
+                .bindTooltip(e.nome + '<br>' + d.nome + ': ' + ({ Normal: 'Baixo', Atencao: 'Médio', Perigo: 'Alto' }[l.status] || l.status) +
+                    (l.valor !== null && l.valor !== undefined ? ' (' + String(l.valor).replace('.', ',') + ')' : '') + '<br>Leitura de ' + l.data)
+                .addTo(pontos);
+        });
+    }
+    function tocar() {
+        clearInterval(timer);
+        if (!pausado && quadros.length > 1) timer = setInterval(function () { mostrar(indice + 1); }, 1000);
+    }
+    function ligarDoencas() {
+        montarQuadros();
+        pontos.addTo(map);
+        mostrar(0);
+        tocar();
+    }
+    function desligarDoencas() {
+        clearInterval(timer);
+        if (overlay) { map.removeLayer(overlay); overlay = null; }
+        map.removeLayer(pontos);
+        rotuloAtual.textContent = '-';
+    }
+    function mudouFiltro() {
+        lembrar();
+        if (toggleDoencas.checked) ligarDoencas(); else montarQuadros();
+    }
+    toggleDoencas.addEventListener('change', function () { if (toggleDoencas.checked) ligarDoencas(); else desligarDoencas(); });
+    boxCulturas.addEventListener('change', mudouFiltro);
+    boxEstacoes.addEventListener('change', mudouFiltro);
+    botaoPausar.addEventListener('click', function () {
+        pausado = !pausado;
+        botaoPausar.textContent = pausado ? '▶ Continuar' : '⏸ Pausar';
+        tocar();
+    });
+    selPlano.addEventListener('change', function () {
+        if (toggleArea.checked) desenharArea();
+        if (toggleDoencas.checked) ligarDoencas();
+    });
+
+    // UF de cada estacao do Brasil pelo contorno dos estados do IBGE (raio por estado de Planos e Valores).
+    function pronto() {
+        document.getElementById('m1-resumo-atendimento').textContent = estacoes.length + ' estação(ões)';
+        montarQuadros();
+    }
+    fetch('https://servicodados.ibge.gov.br/api/v3/malhas/paises/BR?formato=application/vnd.geo+json&intrarregiao=UF')
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (g) {
+            if (g && window.turf) {
+                estacoes.forEach(function (e) {
+                    if (e.pais !== 'BR') return;
+                    var pt = turf.point([e.lon, e.lat]);
+                    g.features.forEach(function (f) {
+                        if (!e.uf && turf.booleanPointInPolygon(pt, f)) e.uf = COD_UF[parseInt(f.properties.codarea, 10)];
+                    });
+                });
+            }
+        }).catch(function () {}).then(pronto);
+})();
+</script>

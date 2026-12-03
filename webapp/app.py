@@ -3663,13 +3663,19 @@ def _country_map_context():
 @app.route("/mapa")
 @login_required
 def mapa():
+    contexto = _contexto_mapa()
+    return render_template("mapa.html", **contexto)
+
+
+def _contexto_mapa():
+    """Variaveis do template da aba Mapa (usadas tambem pelo Mapa 1)."""
     _maybe_auto_refresh()  # silencioso -- nao avisa mais no topo da pagina, so acontece
     if current_user.is_admin:
         permitted = _sites_ativos_para_admin()  # admin ve todas as fazendas ativas
     else:
         permitted = set(models.get_user_permitted_site_names(int(current_user.id)))
         if not permitted:
-            return render_template("mapa.html", sites_data=[], no_access=True)
+            return {"sites_data": [], "no_access": True}
     cards_by_site = _cards_by_site_all(permitted, _load_translations())
     coords = _coords_all()
     virtual_names = models.virtual_farm_site_names()
@@ -3726,11 +3732,39 @@ def mapa():
         for site_info in sites_data:
             for c in site_info.get("cards") or []:
                 c["concentracao"] = None
-    return render_template(
-        "mapa.html", sites_data=sites_data, no_access=False,
+    return dict(
+        sites_data=sites_data, no_access=False,
         abrir_no_estado=not current_user.is_admin and len(permitted) == 1,
         active_country_codes_mapa=active_country_codes_mapa,
         **_country_map_context(),
+    )
+
+
+@app.route("/mapa-1")
+@master_required
+def mapa_1():
+    """Mapa 1 (pedido do Alan, 03/12/2026): a aba Mapa + a area de atendimento por assinatura (de Planos e
+    Valores) + o "mapa de doencas" que passa de doenca em doenca a cada segundo, pelas culturas e estacoes
+    escolhidas. A configuracao (paises atendidos, raio por estado) continua so' em Planos e Valores."""
+    contexto = _contexto_mapa()
+    estacoes = _estacoes_atendimento()
+    sites_reais = {e["site"] for e in estacoes}
+    doencas = {}
+    for site, cards in _cards_by_site_all(sites_reais, _load_translations()).items():
+        for c in cards:
+            doencas.setdefault(c["doenca_en"], {"nome": c["doenca"], "leituras": {}})["leituras"][site] = {
+                "status": c["status"], "valor": c.get("concentracao"), "data": models.fmt_data_br(c["data"])}
+    doenca_culturas = models.get_doenca_culturas()
+    for en, d in doencas.items():
+        d["culturas"] = sorted(doenca_culturas.get(en) or [])
+    return render_template(
+        "mapa.html", mapa1=True, **contexto,
+        mapa1_dados={
+            "estacoes": estacoes, "config": _atendimento_config(),
+            "planos": [{"id": p["id"], "nome": p["nome"], "raio": p.get("raio_km") or 0} for p in models.get_planos()],
+            "doencas": dict(sorted(doencas.items(), key=lambda kv: kv[1]["nome"])),
+            "culturas": [c for c in models.get_culturas() if c],
+        },
     )
 
 
@@ -9761,7 +9795,7 @@ def _estacoes_atendimento():
                 pais = countries.detectar_pais_por_coordenada(lat, lon)
             except Exception:
                 pais = countries.DEFAULT_COUNTRY
-        lista.append({"nome": _nome_exibicao(site), "lat": lat, "lon": lon, "pais": pais})
+        lista.append({"site": site, "nome": _nome_exibicao(site), "lat": lat, "lon": lon, "pais": pais})
     return lista
 
 

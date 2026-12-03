@@ -1,0 +1,46 @@
+{# Mapa 1 (pedido do Alan, 03/12/2026): area de atendimento por assinatura + mapa de doencas animado. #}
+<style>
+.m1-painel { background: #fff; border: 1px solid #e9ecef; border-radius: .5rem; padding: .5rem .75rem; }
+.m1-chips { display: flex; flex-wrap: wrap; gap: .25rem .75rem; max-height: 9rem; overflow-y: auto; }
+.m1-legenda span { display: inline-block; width: .9rem; height: .9rem; border-radius: .2rem; vertical-align: -2px; margin: 0 .2rem 0 .6rem; }
+#m1-doenca-atual { font-weight: 600; }
+</style>
+<div class="row g-2 mb-2">
+    <div class="col-12 col-lg-5">
+        <div class="m1-painel h-100">
+            <div class="form-check form-switch mb-1">
+                <input class="form-check-input" type="checkbox" role="switch" id="m1-atendimento-toggle">
+                <label class="form-check-label small fw-bold" for="m1-atendimento-toggle">🗺️ Área de atendimento por assinatura</label>
+            </div>
+            <div class="d-flex align-items-center gap-2">
+                <label class="small text-muted mb-0" for="m1-plano">Plano:</label>
+                <select class="form-select form-select-sm" style="max-width: 14rem;" id="m1-plano"></select>
+            </div>
+            <div class="small text-muted mt-1" id="m1-resumo-atendimento"></div>
+            <div class="small text-muted">Países atendidos e raio por estado: <a href="{{ url_for('admin_planos') }}#mapa-atendimento">Planos e Valores</a>.</div>
+        </div>
+    </div>
+    <div class="col-12 col-lg-7">
+        <div class="m1-painel h-100">
+            <div class="d-flex align-items-center flex-wrap gap-2 mb-1">
+                <div class="form-check form-switch mb-0">
+                    <input class="form-check-input" type="checkbox" role="switch" id="m1-doencas-toggle">
+                    <label class="form-check-label small fw-bold" for="m1-doencas-toggle">🦠 Mapa de doenças (troca a cada segundo)</label>
+                </div>
+                <button type="button" class="btn btn-sm btn-outline-secondary py-0" id="m1-pausar">⏸ Pausar</button>
+                <span class="small">Mostrando: <span id="m1-doenca-atual">-</span></span>
+            </div>
+            <details class="mb-1">
+                <summary class="small fw-semibold">Culturas <span class="text-muted fw-normal" id="m1-resumo-culturas"></span></summary>
+                <div class="m1-chips mt-1" id="m1-culturas"></div>
+            </details>
+            <details class="mb-1">
+                <summary class="small fw-semibold">Estações <span class="text-muted fw-normal" id="m1-resumo-estacoes"></span></summary>
+                <div class="small mt-1"><a href="#" id="m1-todas">marcar todas</a> · <a href="#" id="m1-nenhuma">desmarcar todas</a></div>
+                <div class="m1-chips mt-1" id="m1-estacoes"></div>
+            </details>
+            <div class="small m1-legenda text-muted">Esporos:<span style="background:#2f9e44"></span>Baixo<span style="background:#fab005"></span>Médio<span style="background:#e03131"></span>Alto
+                · dentro da área de atendimento do plano escolhido</div>
+        </div>
+    </div>
+</div>
