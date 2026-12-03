@@ -2559,3 +2559,23 @@ class GradeChuvaCompartilhadaTest(unittest.TestCase):
             wf._ponto(-30.5, -60.5, salvar=False)
         self.assertIn("past_days=92", urls[0])
         self.assertIn("past_days=3", urls[-1])
+
+
+class CotaOpenMeteoTest(unittest.TestCase):
+    """Conta as consultas do dia e para as grades antes da cota da Open-Meteo (03/12/2026)."""
+
+    def test_grades_param_no_limite_e_fazendas_continuam(self):
+        import weather_forecast as wf
+        with mock.patch.object(wf, "_salvar"):
+            wf._carregar()
+            wf._store["grade_pontos"], wf._store["grade_meta"] = {}, {}
+            wf._uso()["chamadas"] = wf.LIMITE_GRADES - 1
+            chamadas = []
+            with mock.patch.object(wf.urllib.request, "urlopen", side_effect=lambda *a, **k: chamadas.append(a) or 1/0):
+                r = wf.get_rain_forecast_grid([-12.0, -13.0], [-55.0, -56.0])
+            self.assertEqual(chamadas, [])  # grade nem tentou
+            self.assertEqual(r[0]["chuva_mm_por_dia"], [])
+            wf._uso()["chamadas"] = wf.LIMITE_TOTAL
+            with self.assertRaises(wf.CotaEsgotada):
+                wf._abrir_json(wf.OPEN_METEO_URL + "?latitude=1&longitude=1&daily=precipitation_sum", timeout=5)
+            wf._uso()["chamadas"] = 0.0

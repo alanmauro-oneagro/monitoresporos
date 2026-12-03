@@ -579,6 +579,7 @@ app = Flask(__name__)
 app.secret_key = _load_or_create_secret_key()
 app.jinja_env.filters["data_br"] = models.fmt_data_br
 app.jinja_env.filters["telefone_br"] = models.fmt_telefone_br
+app.jinja_env.globals["uso_open_meteo"] = lambda: f"{weather_forecast.uso_hoje():,}".replace(",", ".")
 
 
 def _dinheiro(valor, simbolo="R$"):
