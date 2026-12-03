@@ -3,34 +3,35 @@
 .m1-painel { background: #fff; border: 1px solid #e9ecef; border-radius: .5rem; padding: .5rem .75rem; }
 .m1-chips { display: flex; flex-wrap: wrap; gap: .25rem .75rem; max-height: 9rem; overflow-y: auto; }
 .m1-legenda span { display: inline-block; width: .9rem; height: .9rem; border-radius: .2rem; vertical-align: -2px; margin: 0 .2rem 0 .6rem; }
-#m1-doenca-atual { font-weight: 600; }
+.m1-atual { background: #f1f8f2; border-left: 4px solid #2f9e44; border-radius: .4rem; padding: .35rem .65rem; }
+#m1-doenca-atual { font-size: 1.25rem; font-weight: 700; color: #0b5d1e; line-height: 1.25; }
 </style>
-<div class="row g-2 mb-2">
-    <div class="col-12">
-        <div class="m1-painel h-100">
-            <div class="d-flex align-items-center flex-wrap gap-2 mb-1">
-                <div class="form-check form-switch mb-0">
-                    <input class="form-check-input" type="checkbox" role="switch" id="m1-doencas-toggle">
-                    <label class="form-check-label small fw-bold" for="m1-doencas-toggle">🦠 Mapa de doenças (troca a cada segundo)</label>
-                </div>
-                <button type="button" class="btn btn-sm btn-outline-secondary py-0" id="m1-pausar">⏸ Pausar</button>
-                <span class="small">Mostrando: <span id="m1-doenca-atual">-</span></span>
-                <span class="d-flex align-items-center gap-1 ms-auto">
-                    <label class="small text-muted mb-0" for="m1-plano">Plano:</label>
-                    <select class="form-select form-select-sm" style="max-width: 12rem;" id="m1-plano"></select>
-                </span>
-            </div>
-            <details class="mb-1">
+<div class="m1-painel mb-2">
+    <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
+        <div class="form-check form-switch mb-0">
+            <input class="form-check-input" type="checkbox" role="switch" id="m1-doencas-toggle">
+            <label class="form-check-label small fw-bold" for="m1-doencas-toggle">🦠 Mapa de doenças</label>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline-secondary py-0" id="m1-pausar">⏸ Pausar</button>
+    </div>
+    <div class="m1-atual mb-2">
+        <div id="m1-doenca-atual">-</div>
+        <div class="small text-muted" id="m1-contador"></div>
+    </div>
+    <div class="row g-2 mb-1">
+        <div class="col-6">
+            <details>
                 <summary class="small fw-semibold">Culturas <span class="text-muted fw-normal" id="m1-resumo-culturas"></span></summary>
                 <div class="m1-chips mt-1" id="m1-culturas"></div>
             </details>
-            <details class="mb-1">
+        </div>
+        <div class="col-6">
+            <details>
                 <summary class="small fw-semibold">Estações <span class="text-muted fw-normal" id="m1-resumo-estacoes"></span></summary>
                 <div class="small mt-1"><a href="#" id="m1-todas">marcar todas</a> · <a href="#" id="m1-nenhuma">desmarcar todas</a></div>
                 <div class="m1-chips mt-1" id="m1-estacoes"></div>
             </details>
-            <div class="small m1-legenda text-muted">Esporos:<span style="background:#2f9e44"></span>Baixo<span style="background:#fab005"></span>Médio<span style="background:#e03131"></span>Alto
-                · dentro da área de atendimento do plano escolhido</div>
         </div>
     </div>
+    <div class="small m1-legenda text-muted">Esporos:<span style="background:#2f9e44"></span>Baixo<span style="background:#fab005"></span>Médio<span style="background:#e03131"></span>Alto</div>
 </div>

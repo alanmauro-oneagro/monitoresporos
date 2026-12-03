@@ -1,7 +1,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@turf/turf@6.5.0/turf.min.js"></script>
 <script>
 // Mapa 1 (pedido do Alan, 03/12/2026; sem chuva e sem a camada de area de atendimento): mapa de doencas: para as culturas e estacoes escolhidas, uma superficie de esporos (Baixo/Medio/Alto, IDW entre
-// as estacoes) dentro da area de atendimento, trocando de doenca a cada segundo -- como a previsao de chuva.
+// as estacoes) dentro da area de atendimento, trocando de doenca a cada 2 segundos -- como a previsao de chuva.
 (function () {
     var map = window.mapaPrincipal;
     var dados = {{ mapa1_dados | tojson }};
@@ -16,17 +16,12 @@
 
     map.createPane('m1Doencas'); map.getPane('m1Doencas').style.zIndex = 420;
     var camadaDoenca = L.layerGroup();
-    var selPlano = document.getElementById('m1-plano');
-    dados.planos.forEach(function (p) {
-        var o = document.createElement('option');
-        o.value = p.id; o.textContent = p.nome; o.dataset.raio = p.raio;
-        if (p.nome === 'Avançado' || p.nome === 'Premium') o.selected = true;
-        selPlano.appendChild(o);
-    });
+    // Sem seletor de plano (pedido do Alan, 03/12/2026): raio do plano Avancado (ex-Premium) onde o estado nao tem raio.
+    var planoBase = dados.planos.filter(function (p) { return p.nome === 'Avançado' || p.nome === 'Premium'; })[0] || dados.planos[0];
+    var RAIO_PLANO = parseFloat((planoBase && planoBase.raio) || '0') || 0;
 
     function raioDe(e) {
-        var opt = selPlano.options[selPlano.selectedIndex];
-        return (e.uf && dados.config.raio_uf[e.uf]) || parseFloat((opt && opt.dataset.raio) || '0') || 0;
+        return (e.uf && dados.config.raio_uf[e.uf]) || RAIO_PLANO;
     }
     function uniaoDe(lista) {
         if (!window.turf) return null;
@@ -76,6 +71,7 @@
     var toggleDoencas = document.getElementById('m1-doencas-toggle');
     var rotuloAtual = document.getElementById('m1-doenca-atual');
     var botaoPausar = document.getElementById('m1-pausar');
+    var contadorAtual = document.getElementById('m1-contador');
     var quadros = [], indice = 0, timer = null, pausado = false, overlay = null, pontos = L.layerGroup();
 
     function doencasDaSelecao(culturas, sites) {
@@ -160,14 +156,16 @@
 
     function mostrar(i) {
         if (!quadros.length) {
-            rotuloAtual.textContent = 'nenhuma doença para as culturas/estações escolhidas';
+            rotuloAtual.textContent = 'Nenhuma doença para as culturas/estações escolhidas';
+            contadorAtual.textContent = '';
             if (overlay) { map.removeLayer(overlay); overlay = null; }
             pontos.clearLayers();
             return;
         }
         indice = (i + quadros.length) % quadros.length;
         var q = quadros[indice], d = dados.doencas[q.en];
-        rotuloAtual.textContent = d.nome + ' (' + (indice + 1) + '/' + quadros.length + ')';
+        rotuloAtual.textContent = d.nome;
+        contadorAtual.textContent = (indice + 1) + ' de ' + quadros.length;
         if (!overlay) overlay = L.imageOverlay(q.url, q.limites, { pane: 'm1Doencas', opacity: 0.75, interactive: false }).addTo(map);
         else { overlay.setUrl(q.url); overlay.setBounds(q.limites); }
         pontos.clearLayers();
@@ -184,7 +182,7 @@
     }
     function tocar() {
         clearInterval(timer);
-        if (!pausado && quadros.length > 1) timer = setInterval(function () { mostrar(indice + 1); }, 1000);
+        if (!pausado && quadros.length > 1) timer = setInterval(function () { mostrar(indice + 1); }, 2000);
     }
     function ligarDoencas() {
         montarQuadros();
@@ -197,6 +195,7 @@
         if (overlay) { map.removeLayer(overlay); overlay = null; }
         map.removeLayer(pontos);
         rotuloAtual.textContent = '-';
+        contadorAtual.textContent = '';
     }
     function mudouFiltro() {
         lembrar();
@@ -209,9 +208,6 @@
         pausado = !pausado;
         botaoPausar.textContent = pausado ? '▶ Continuar' : '⏸ Pausar';
         tocar();
-    });
-    selPlano.addEventListener('change', function () {
-        if (toggleDoencas.checked) ligarDoencas();
     });
 
     // UF de cada estacao do Brasil pelo contorno dos estados do IBGE (raio por estado de Planos e Valores).
