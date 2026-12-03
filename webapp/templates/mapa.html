@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Mapa - OneAgro App{% endblock %}
+{% block title %}{{ 'Mapa 1' if mapa1 else 'Mapa' }} - OneAgro App{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <style>
@@ -23,7 +23,7 @@
 </style>
 {% endblock %}
 {% block content %}
-<h4 class="mb-3">Mapa</h4>
+<h4 class="mb-3">{{ 'Mapa 1' if mapa1 else 'Mapa' }}</h4>
 
 {% if no_access %}
 <div class="alert alert-warning">
@@ -41,6 +41,7 @@
     <span id="chuva-status" class="small text-muted d-none"></span>
     {% if current_user.is_master %}<span class="small text-muted ms-2" title="Cota gratuita diária da Open-Meteo (zera à meia-noite UTC, 21h de Cuiabá)">· Open-Meteo hoje: {{ uso_open_meteo() }} de 10.000 consultas</span>{% endif %}
 </div>
+{% if mapa1 %}{% include "_mapa1_painel.html" %}{% endif %}
 <div id="farm-map"></div>
 {% endif %}
 {% endblock %}
@@ -130,6 +131,7 @@
     }
 
     var map = L.map('farm-map');
+    window.mapaPrincipal = map;
     L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
         attribution: 'Imagens &copy; Esri -- Source: Esri, Maxar, Earthstar Geographics',
         maxZoom: 19,
@@ -824,5 +826,6 @@
     }
 })();
 </script>
+{% if mapa1 %}{% include "_mapa1_script.html" %}{% endif %}
 {% endif %}
 {% endblock %}

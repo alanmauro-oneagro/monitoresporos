@@ -2579,3 +2579,30 @@ class CotaOpenMeteoTest(unittest.TestCase):
             with self.assertRaises(wf.CotaEsgotada):
                 wf._abrir_json(wf.OPEN_METEO_URL + "?latitude=1&longitude=1&daily=precipitation_sum", timeout=5)
             wf._uso()["chamadas"] = 0.0
+
+
+class Mapa1Test(unittest.TestCase):
+    """Aba Mapa 1 (pedido do Alan, 03/12/2026): so' Master; traz a area de atendimento e o mapa de doencas."""
+
+    def _cliente(self, nome, **kw):
+        if not models.get_user_by_username(nome):
+            models.create_user(nome, "x", **kw)
+        c = webapp.app.test_client()
+        with c.session_transaction() as s:
+            s["_user_id"] = str(models.get_user_by_username(nome)["id"])
+            s["_fresh"] = True
+        return c
+
+    def test_so_master_e_conteudo(self):
+        models.init_db()
+        webapp.app.config["TESTING"] = True
+        master = self._cliente("Zzz Mapa1 Master", is_master=True)
+        html = master.get("/mapa-1").get_data(as_text=True)
+        self.assertIn("Mapa 1", html)
+        if "farm-map" in html:  # sem fazenda com coordenada a tela mostra so' o aviso
+            self.assertIn("m1-doencas-toggle", html)
+            self.assertIn("m1-atendimento-toggle", html)
+        self.assertIn('href="/mapa-1"', master.get("/mapa").get_data(as_text=True))
+        admin = self._cliente("Zzz Mapa1 Admin", is_admin=True)
+        self.assertIn(admin.get("/mapa-1").status_code, (302, 403))
+        self.assertNotIn('href="/mapa-1"', admin.get("/mapa").get_data(as_text=True))
