@@ -39,6 +39,7 @@
         <label class="form-check-label small fw-bold" for="chuva-toggle">🌧️ Previsão de chuva (acumulado 24h, troca de dia automática)</label>
     </div>
     <span id="chuva-status" class="small text-muted d-none"></span>
+    {% if current_user.is_master %}<span class="small text-muted ms-2" title="Cota gratuita diária da Open-Meteo (zera à meia-noite UTC, 21h de Cuiabá)">· Open-Meteo hoje: {{ uso_open_meteo() }} de 10.000 consultas</span>{% endif %}
 </div>
 <div id="farm-map"></div>
 {% endif %}
@@ -250,10 +251,12 @@
         }
         return rotulos;
     })();
-    var GRADE_PASSO_GRAUS = 1.0;
+    // 1,5 grau (~165 km) longe das fazendas e 0,5 grau so' num raio de 1 grau em volta delas (03/12/2026: menos
+    // consultas, pra caber na cota diaria da Open-Meteo; a interpolacao bicubica suaviza a diferenca).
+    var GRADE_PASSO_GRAUS = 1.5;
     // Grade mais fina (0,5 grau, ~55 km) so' em volta das fazendas (pedido do Alan, 13/11/2026):
     // o resto continua a cada 1 grau (limite diario de consultas da Open-Meteo).
-    var GRADE_FINA_PASSO = 0.5, GRADE_FINA_RAIO = 3, GRADE_FINA_MAX = 1500;
+    var GRADE_FINA_PASSO = 0.5, GRADE_FINA_RAIO = 2, GRADE_FINA_MAX = 1000;
     var nosFina = [], gradeFina = null, malhaFina = null, buscandoFina = false;
     var diaSelecionado = 0;
     var gradeChuva = null;

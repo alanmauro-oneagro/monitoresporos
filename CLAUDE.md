@@ -1419,7 +1419,13 @@ site tem que entrar la'.
   (`weather_forecast.TIPOS_GRADE`, store `grade_pontos[tipo][lat,lon]` = {dia, inicio, valores, pedido_em}; `_grade_diaria`
   registra os pontos, busca so' os sem o dado de HOJE -- 1x por dia --, devolve na ordem pedida; ponto sem pedido ha' 3
   dias sai; falha = espera 30 min, `grade_meta`; rodada `_atualizar_pontos_da_grade`; progresso por tipo) e `_ponto` com
-  `past_days` 92 so' na 1a busca (depois 3). Teste `GradeChuvaCompartilhadaTest`.
+  `past_days` 92 so' na 1a busca (depois 3). Teste `GradeChuvaCompartilhadaTest`. **Menos pontos + trava da cota** (pedido do Alan,
+  03/12/2026): grade geral do Mapa a cada 1,5 grau (era 1) e grade fina de 0,5 grau so' num raio de 1 grau em volta de
+  cada fazenda (era 1,5; maximo 1000 pontos) -- ~1.500 -> ~700 pontos no geral. `weather_forecast._abrir_json` conta o
+  peso de cada consulta (`_peso_chamada`: locais x variaveis/10 x dias/14 x modelos; setting `uso` no arquivo, zera a'
+  meia-noite UTC): grades param em `LIMITE_GRADES` (7.000) e todo o resto em `LIMITE_TOTAL` (9.500, `CotaEsgotada` --
+  o `_ponto` cai no MET Norway). Master ve "Open-Meteo hoje: N de 10.000 consultas" ao lado da chuva do Mapa. Teste
+  `CotaOpenMeteoTest`.
 - **Paises na chuva do Mapa** (pedido do Alan, 13/11/2026): `countries.paises_com_estacoes()` = pais com
   provedor de estacao integrado (nao `sem_estacoes`; Chile so' com credencial DMC), SEM consultar o catalogo
   na hora -- antes a Bolivia sumia da previsao de chuva quando o servidor do SENAMHI Bolivia caia (502; o

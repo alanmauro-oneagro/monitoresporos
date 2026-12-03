@@ -19,7 +19,52 @@ OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 ultimo_erro = {"erro": None, "quando": None}
 
 
+# Cota diaria gratuita da Open-Meteo (03/12/2026): 10.000 "chamadas" por dia; cada local conta 1, multiplicado por
+# (variaveis / 10) e (dias / 14) quando passam disso, e por modelo. O site conta o que gasta (`uso_hoje`) e para as
+# grades dos mapas em LIMITE_GRADES e todo o resto em LIMITE_TOTAL -- o mapa fica com o ultimo dado, mas os
+# relatorios das fazendas nao ficam sem clima.
+COTA_DIARIA = 10000
+LIMITE_GRADES = 7000
+LIMITE_TOTAL = 9500
+
+def _uso():
+    """Contagem do dia (guardada no arquivo, sobrevive a reinicio do site)."""
+    uso = _carregar().setdefault("uso", {"dia": None, "chamadas": 0.0})
+    if uso.get("dia") != _dia_cota():
+        uso.update(dia=_dia_cota(), chamadas=0.0)
+    return uso
+
+
+class CotaEsgotada(Exception):
+    pass
+
+
+def _dia_cota():
+    return datetime.now(timezone.utc).date().isoformat()  # a Open-Meteo zera a cota a' meia-noite UTC
+
+
+def _peso_chamada(url):
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    locais = len((q.get("latitude") or [""])[0].split(","))
+    variaveis = sum(len(v[0].split(",")) for k, v in q.items() if k in ("hourly", "daily", "current"))
+    dias = int((q.get("forecast_days") or ["7"])[0]) + int((q.get("past_days") or ["0"])[0])
+    modelos = len((q.get("models") or [""])[0].split(",")) if q.get("models") else 1
+    return locais * max(1.0, variaveis / 10) * max(1.0, dias / 14) * modelos
+
+
+def uso_hoje():
+    with _lock:
+        return int(_uso()["chamadas"])
+
+
 def _abrir_json(url, timeout):
+    if url.startswith(OPEN_METEO_URL):
+        peso = _peso_chamada(url)
+        with _lock:
+            uso = _uso()
+            if uso["chamadas"] + peso > LIMITE_TOTAL:
+                raise CotaEsgotada(f"limite diario do site ({LIMITE_TOTAL} de {COTA_DIARIA} consultas da Open-Meteo)")
+            uso["chamadas"] += peso
     try:
         with urllib.request.urlopen(url, timeout=timeout) as resp:
             data = json.load(resp)
@@ -710,6 +755,11 @@ def _buscar_pontos_grade(tipo, salvar=True):
                 "latitude": ",".join(str(p[0]) for p in lote), "longitude": ",".join(str(p[1]) for p in lote),
                 "daily": campo_daily, "forecast_days": DIAS_GRADE + 1, "timezone": "auto",
             }
+            if uso_hoje() + len(lote) > LIMITE_GRADES:
+                print(f"[grade {tipo}] parada: {uso_hoje()} consultas hoje (limite das grades {LIMITE_GRADES})", flush=True)
+                with _lock:
+                    _store["grade_meta"][tipo] = {"falha_em": time.time(), "erro": "limite diario das grades"}
+                break
             _aguardar_cota_minuto(len(lote))
             try:
                 resposta = _abrir_json(f"{OPEN_METEO_URL}?{urllib.parse.urlencode(params)}", timeout=45)
