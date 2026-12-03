@@ -1385,9 +1385,8 @@ site tem que entrar la'.
   `AtualizarChuva24hTest`.
 - **Aba "Mapa 1"** (pedido do Alan, 03/12/2026; so' Master, link no menu ao lado de Mapa; rota `mapa_1` `/mapa-1`):
   a mesma tela do Mapa (`_contexto_mapa()`, usado pelas duas rotas; `mapa.html` com `mapa1=True`) + `_mapa1_painel.html`
-  e `_mapa1_script.html`: (1) "Área de atendimento por assinatura" -- seletor de plano e a uniao dos raios (raio do
-  estado de Planos e Valores, senao o do plano; paises atendidos) como no cartao de Planos e Valores, so' leitura;
-  (2) "Mapa de doenças" -- culturas e estacoes escolhidas (lembradas no navegador, `mapa1.filtros`), uma superficie IDW
+  e `_mapa1_script.html`, SEM a previsao de chuva (caixa escondida e desligada, nao busca a grade) e SEM a box/camada
+  "Área de atendimento" (pedido do Alan, 03/12/2026); o seletor de Plano ficou na box do "Mapa de doenças" -- culturas e estacoes escolhidas (lembradas no navegador, `mapa1.filtros`), uma superficie IDW
   do nivel de esporos (Baixo/Médio/Alto pela ultima leitura) recortada pela area de atendimento, trocando de doenca a
   cada 1 s (Pausar/Continuar), com as estacoes coloridas. Doenca entra se tiver leitura nas estacoes escolhidas e for
   de uma cultura marcada (sem cultura marcada = todas; doenca sem cultura na matriz sempre entra). `window.mapaPrincipal`

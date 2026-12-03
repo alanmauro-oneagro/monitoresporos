@@ -1,7 +1,6 @@
 <script src="https://cdn.jsdelivr.net/npm/@turf/turf@6.5.0/turf.min.js"></script>
 <script>
-// Mapa 1 (pedido do Alan, 03/12/2026): area de atendimento por assinatura (mesma regra de Planos e Valores) e o
-// mapa de doencas: para as culturas e estacoes escolhidas, uma superficie de esporos (Baixo/Medio/Alto, IDW entre
+// Mapa 1 (pedido do Alan, 03/12/2026; sem chuva e sem a camada de area de atendimento): mapa de doencas: para as culturas e estacoes escolhidas, uma superficie de esporos (Baixo/Medio/Alto, IDW entre
 // as estacoes) dentro da area de atendimento, trocando de doenca a cada segundo -- como a previsao de chuva.
 (function () {
     var map = window.mapaPrincipal;
@@ -15,9 +14,7 @@
     var paisesOk = dados.config.paises;
     var estacoes = dados.estacoes.filter(function (e) { return !paisesOk || paisesOk.indexOf(e.pais) !== -1; });
 
-    map.createPane('m1Area'); map.getPane('m1Area').style.zIndex = 410;
     map.createPane('m1Doencas'); map.getPane('m1Doencas').style.zIndex = 420;
-    var camadaArea = L.layerGroup();
     var camadaDoenca = L.layerGroup();
     var selPlano = document.getElementById('m1-plano');
     dados.planos.forEach(function (p) {
@@ -42,28 +39,6 @@
         });
         return u;
     }
-
-    // ---- Area de atendimento ----
-    var toggleArea = document.getElementById('m1-atendimento-toggle');
-    function desenharArea() {
-        camadaArea.clearLayers();
-        var u = uniaoDe(estacoes);
-        var figuras = 0;
-        if (u) {
-            L.geoJSON(u, { pane: 'm1Area', interactive: false,
-                style: { color: '#2f9e44', weight: 2, fillColor: '#69db7c', fillOpacity: 0.3 } }).addTo(camadaArea);
-            figuras = u.geometry.type === 'MultiPolygon' ? u.geometry.coordinates.length : 1;
-        }
-        estacoes.forEach(function (e) {
-            L.circleMarker([e.lat, e.lon], { pane: 'm1Area', radius: 4, color: '#0b5d1e', weight: 2, fillColor: '#2f9e44', fillOpacity: 1 })
-                .bindTooltip(e.nome + (e.uf ? ' (' + e.uf + ')' : '') + ' · ' + String(raioDe(e)).replace('.', ',') + ' km').addTo(camadaArea);
-        });
-        document.getElementById('m1-resumo-atendimento').textContent =
-            estacoes.length + ' estação(ões) · ' + figuras + ' área(s) de atendimento';
-    }
-    toggleArea.addEventListener('change', function () {
-        if (toggleArea.checked) { desenharArea(); camadaArea.addTo(map); } else { map.removeLayer(camadaArea); }
-    });
 
     // ---- Culturas e estacoes ----
     var boxCulturas = document.getElementById('m1-culturas');
@@ -236,13 +211,11 @@
         tocar();
     });
     selPlano.addEventListener('change', function () {
-        if (toggleArea.checked) desenharArea();
         if (toggleDoencas.checked) ligarDoencas();
     });
 
     // UF de cada estacao do Brasil pelo contorno dos estados do IBGE (raio por estado de Planos e Valores).
     function pronto() {
-        document.getElementById('m1-resumo-atendimento').textContent = estacoes.length + ' estação(ões)';
         montarQuadros();
     }
     fetch('https://servicodados.ibge.gov.br/api/v3/malhas/paises/BR?formato=application/vnd.geo+json&intrarregiao=UF')
