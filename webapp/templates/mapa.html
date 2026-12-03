@@ -33,6 +33,10 @@
 {% elif not sites_data %}
 <div class="alert alert-info">Nenhuma fazenda com coordenada cadastrada ainda.</div>
 {% else %}
+{% if mapa1 %}
+{# Mapa 1 sem previsao de chuva (pedido do Alan, 03/12/2026): a caixa fica escondida e desligada. #}
+<input type="checkbox" id="chuva-toggle" class="d-none" disabled><span id="chuva-status" class="d-none"></span>
+{% else %}
 <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
     <div class="form-check form-switch mb-0">
         <input class="form-check-input" type="checkbox" role="switch" id="chuva-toggle">
@@ -41,6 +45,7 @@
     <span id="chuva-status" class="small text-muted d-none"></span>
     {% if current_user.is_master %}<span class="small text-muted ms-2" title="Cota gratuita diária da Open-Meteo (zera à meia-noite UTC, 21h de Cuiabá)">· Open-Meteo hoje: {{ uso_open_meteo() }} de 10.000 consultas</span>{% endif %}
 </div>
+{% endif %}
 {% if mapa1 %}{% include "_mapa1_painel.html" %}{% endif %}
 <div id="farm-map"></div>
 {% endif %}
@@ -742,7 +747,7 @@
         }
     });
     // Previsao de chuva ligada/desligada fica salva na conta do usuario.
-    if (window.OneAgroPrefs.get('mapa_chuva')) {
+    if ({{ 'false' if mapa1 else 'true' }} && window.OneAgroPrefs.get('mapa_chuva')) {
         chuvaToggle.checked = true;
         chuvaToggle.dispatchEvent(new Event('change'));
     } else {
