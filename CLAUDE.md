@@ -1386,9 +1386,11 @@ site tem que entrar la'.
 - **Aba "Mapa 1"** (pedido do Alan, 03/12/2026; so' Master, link no menu ao lado de Mapa; rota `mapa_1` `/mapa-1`):
   a mesma tela do Mapa (`_contexto_mapa()`, usado pelas duas rotas; `mapa.html` com `mapa1=True`) + `_mapa1_painel.html`
   e `_mapa1_script.html`, SEM a previsao de chuva (caixa escondida e desligada, nao busca a grade) e SEM a box/camada
-  "Área de atendimento" (pedido do Alan, 03/12/2026); o seletor de Plano ficou na box do "Mapa de doenças" -- culturas e estacoes escolhidas (lembradas no navegador, `mapa1.filtros`), uma superficie IDW
+  "Área de atendimento" nem seletor de plano (pedidos do Alan, 03/12/2026; o recorte usa o raio do estado, senao o do
+  plano Avançado) -- "🦠 Mapa de doenças" + Pausar, nome da doenca em destaque (`#m1-doenca-atual`, "N de M" embaixo),
+  Culturas e Estações lado a lado (lembradas no navegador, `mapa1.filtros`), uma superficie IDW
   do nivel de esporos (Baixo/Médio/Alto pela ultima leitura) recortada pela area de atendimento, trocando de doenca a
-  cada 1 s (Pausar/Continuar), com as estacoes coloridas. Doenca entra se tiver leitura nas estacoes escolhidas e for
+  cada 2 s (Pausar/Continuar), com as estacoes coloridas. Doenca entra se tiver leitura nas estacoes escolhidas e for
   de uma cultura marcada (sem cultura marcada = todas; doenca sem cultura na matriz sempre entra). `window.mapaPrincipal`
   expoe o mapa do Leaflet. Teste `Mapa1Test`.
 - **Estado primeiro, cidade da lista do IBGE** (pedido do Alan, 13/11/2026): no cadastro (cada Local), em
