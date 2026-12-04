@@ -2600,7 +2600,8 @@ class Mapa1Test(unittest.TestCase):
         html = master.get("/mapa-1").get_data(as_text=True)
         self.assertIn("Mapa Doenças", html)
         if "farm-map" in html:  # sem fazenda com coordenada a tela mostra so' o aviso
-            self.assertIn("m1-doencas-toggle", html)
+            self.assertNotIn("m1-doencas-toggle", html)
+            self.assertIn("m1-pausar", html)
             self.assertIn("m1-anterior", html)
             self.assertIn("m1-proxima", html)
             self.assertNotIn("m1-atendimento-toggle", html)
