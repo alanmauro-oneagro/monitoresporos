@@ -159,7 +159,7 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 (function () {
-    if (!window.L) return;
+    if (!window.L || !document.getElementById('mapaArea')) return;  // com plano ja' escolhido a tela nao tem o mapa
     var latC = document.getElementById('lat'), lonC = document.getElementById('lon'), ajuda = document.getElementById('ajudaMapa');
     var mapa = L.map('mapaArea').setView([-14.5, -54.5], 4);
     L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 18, attribution: 'Esri' }).addTo(mapa);

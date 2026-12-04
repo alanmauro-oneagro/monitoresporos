@@ -1373,6 +1373,11 @@ site tem que entrar la'.
   barrados nas telas da equipe) testada na pratica. Corrigido: textos visiveis e mensagens de aviso (`flash`) sem
   acento, "Minha conta" -> "Conta" (igual a aba), h5 fora do padrao (Usuários e /planos) e o teste do Avançado que
   dependia da ordem dos arquivos de teste.
+- **Revisao geral de 04/12/2026** (pedido do Alan: "revisar e reparar todo site"): toda tela aberta no navegador com
+  Master/Administrador/Usuario/Cliente, a 430 px e 1280 px (erros de JavaScript, pedidos que falham, rolagem de lado),
+  links e destinos de formulario conferidos, PDFs/Excel/backup/guia e as telas do app do cliente com fazenda de teste.
+  Unico problema: Minha assinatura do cliente que ja' tem plano dava erro de JS ("Map container not found") -- o mapa
+  "Onde sera' a area monitorada?" so' existe sem plano; o script agora sai se nao houver `#mapaArea`.
 - **Botao "Atualizar" com progresso** (pedido do Alan, 11/11/2026): Alertas ("🔄 Atualizar",
   busca do BioScout), Fungicidas ("Atualizar agora" da base Agrofit) e Mapas de Estudo
   ("Baixar agora" da Anatel) usam a macro `_botao_atualizar.html` (`botao_atualizar(qual,
