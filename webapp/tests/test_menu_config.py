@@ -64,10 +64,41 @@ class MenuConfigTest(unittest.TestCase):
         self.assertEqual(ordem[:4], ["planos", "cadastros", "mapa_interpolado", "usuarios"])
         self.assertEqual(len(ordem), len(webapp.MENU_CONFIG))  # o resto vem depois, na ordem padrao
         self.assertEqual(_itens(alan.get("/mapa").get_data(as_text=True))[:4], ordem[:4])
-        # Administrador (padrao: Usuarios + Mapas de Estudo) ve so' as dele, na ordem do Alan
+        # Administrador (padrao: Usuarios + Mapa + Mapas de Estudo) ve so' as dele, na ordem do Alan
         admin = self._logado("Zzz Admin Menu").get("/mapa").get_data(as_text=True)
-        self.assertEqual(_itens(admin), ["mapa_interpolado", "usuarios"])
+        self.assertEqual(_itens(admin), ["mapa_interpolado", "usuarios", "mapa"])
         self.assertNotIn("↕ Ordenar abas", admin)
+
+    def test_mapa_em_configuracoes_antes_de_mapas_de_estudo(self):
+        """Pedido do Alan, 04/12/2026: a aba Mapa saiu do menu de cima e entrou em Configuracoes, antes de Mapas de
+        Estudo -- tambem numa ordem salva antes de o Mapa existir no menu."""
+        alan = self._logado(models.MASTER_PRINCIPAL)
+        html = alan.get("/mapa").get_data(as_text=True)
+        itens = _itens(html)
+        self.assertEqual(itens[itens.index("mapa") + 1], "mapa_interpolado")
+        self.assertNotIn('nav-link text-white tab-ativa" href="/mapa"', html)
+        antiga = list(reversed([m[0] for m in webapp.MENU_CONFIG if m[0] != "mapa"]))
+        models.set_setting("ordem_menu_config", json.dumps(antiga))
+        itens = _itens(alan.get("/mapa").get_data(as_text=True))
+        self.assertEqual(itens[itens.index("mapa_interpolado") - 1], "mapa")
+        self.assertEqual(len(itens), len(webapp.MENU_CONFIG))
+
+    def test_acesso_ao_mapa_pelo_gerenciar_acessos(self):
+        anterior = models.get_setting("acessos_por_nivel")
+        try:
+            if not models.get_user_by_username("Zzz Usuario Mapa"):
+                models.create_user("Zzz Usuario Mapa", "x")
+            usuario = self._logado("Zzz Usuario Mapa")
+            # acesso gravado antes do Mapa ir pra Configuracoes: continua vendo o Mapa
+            models.set_setting("acessos_por_nivel", json.dumps({"admin": ["usuarios"], "usuario": []}))
+            self.assertEqual(usuario.get("/mapa").status_code, 200)
+            self.assertTrue(usuario.get("/").headers["Location"].endswith("/mapa"))
+            # o Master tirou o Mapa do Usuario: 403 e o inicio vira Alertas
+            models.set_setting("acessos_por_nivel", json.dumps({"admin": ["usuarios"], "usuario": [], "_com_mapa": True}))
+            self.assertEqual(usuario.get("/mapa").status_code, 403)
+            self.assertTrue(usuario.get("/").headers["Location"].endswith("/dashboard"))
+        finally:
+            models.set_setting("acessos_por_nivel", anterior or "")
 
     def test_nomes_das_abas(self):
         html = self._logado(models.MASTER_PRINCIPAL).get("/mapa").get_data(as_text=True)
