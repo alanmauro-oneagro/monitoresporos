@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ 'Mapa 1' if mapa1 else 'Mapa' }} - OneAgro App{% endblock %}
+{% block title %}{{ 'Mapa Doenças' if mapa1 else 'Mapa' }} - OneAgro App{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <style>
@@ -23,7 +23,7 @@
 </style>
 {% endblock %}
 {% block content %}
-<h4 class="mb-3">{{ 'Mapa 1' if mapa1 else 'Mapa' }}</h4>
+<h4 class="mb-3">{{ 'Mapa Doenças' if mapa1 else 'Mapa' }}</h4>
 
 {% if no_access %}
 <div class="alert alert-warning">

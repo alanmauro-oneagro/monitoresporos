@@ -1383,14 +1383,14 @@ site tem que entrar la'.
   (`atualizar_estacao_recente`), em paralelo (85-99%), grava e limpa `_weather_cache`. Antes, entre as leituras das
   04:45/11:45/17:45, as ultimas horas eram a PREVISAO da leitura anterior e a "chuva 24h" ficava parada. Teste
   `AtualizarChuva24hTest`.
-- **Aba "Mapa 1"** (pedido do Alan, 03/12/2026; so' Master, link no menu ao lado de Mapa; rota `mapa_1` `/mapa-1`):
+- **Aba "Mapa Doenças"** (ex-"Mapa 1", nome trocado pelo Alan em 04/12/2026; pedido do Alan, 03/12/2026; so' Master, link no menu ao lado de Mapa; rota `mapa_1` `/mapa-1` e arquivos `_mapa1_*` com o nome antigo):
   a mesma tela do Mapa (`_contexto_mapa()`, usado pelas duas rotas; `mapa.html` com `mapa1=True`) + `_mapa1_painel.html`
   e `_mapa1_script.html`, SEM a previsao de chuva (caixa escondida e desligada, nao busca a grade) e SEM a box/camada
   "Área de atendimento" nem seletor de plano (pedidos do Alan, 03/12/2026; o recorte usa o raio do estado, senao o do
   plano Avançado) -- "🦠 Mapa de doenças" + Pausar, nome da doenca em destaque (`#m1-doenca-atual`, "N de M" embaixo),
   Culturas e Estações lado a lado (lembradas no navegador, `mapa1.filtros`), uma superficie IDW
   do nivel de esporos (Baixo/Médio/Alto pela ultima leitura) recortada pela area de atendimento, trocando de doenca a
-  cada 2 s (Pausar/Continuar; botoes < e > ao lado do Pausar trocam a doenca na mao e reiniciam os 2 s -- pedido do Alan, 04/12/2026). Abre enquadrando os estados do Brasil que tem estacao (contorno dos estados do IBGE, `enquadrar`, zoom em passos de 0,25 no maior que pega todos; sem IBGE = as estacoes do Brasil). SEM pinos das fazendas e sem os pontos das estacoes (pedido do Alan, 03/12/2026): so' o
+  cada 2 s (Pausar/Continuar; botoes < e > ao lado do Pausar trocam a doenca na mao e PAUSAM a troca automatica; ficam desativados com o mapa de doencas desligado e nao o ligam -- pedidos do Alan, 04/12/2026). Abre enquadrando os estados do Brasil que tem estacao (contorno dos estados do IBGE, `enquadrar`, zoom em passos de 0,25 no maior que pega todos; sem IBGE = as estacoes do Brasil). SEM pinos das fazendas e sem os pontos das estacoes (pedido do Alan, 03/12/2026): so' o
   contorno da uniao dos raios (onde dois raios se encontram, fica so' a borda de fora). Doenca entra se tiver leitura nas estacoes escolhidas e for
   de uma cultura marcada (sem cultura marcada = todas; doenca sem cultura na matriz sempre entra). `window.mapaPrincipal`
   expoe o mapa do Leaflet. Teste `Mapa1Test`.
