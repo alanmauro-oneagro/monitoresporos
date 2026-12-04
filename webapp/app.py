@@ -2551,13 +2551,16 @@ ABAS_CONFIG = [
     ("usuarios", "Usuários", "admin_users"),
     ("doencas", "Doenças e Culturas", "admin_doencas"),
     ("fungicidas", "Manejo e Fungicidas", "admin_fungicidas"),
+    ("mapa", "Mapa", "mapa"),
     ("mapa_interpolado", "Mapas de Estudo", "mapa_interpolado"),
     ("solo", "Mapas de Solo", "solo"),
     ("ndvi", "Mapas de NDVI", "ndvi"),
     ("envios", "Programação de Envios", "whatsapp_gerenciamento"),
 ]
 _ACESSOS_KEY = "acessos_por_nivel"
-ACESSOS_PADRAO = {"admin": ["usuarios", "mapa_interpolado"], "usuario": []}
+# "mapa": a aba Mapa saiu do menu de cima e foi pra Configuracoes (pedido do Alan, 04/12/2026); todos continuam vendo
+# ate' o Master tirar em Gerenciar Acessos. Acessos gravados antes disso (sem "_com_mapa") ganham o Mapa nos 2 niveis.
+ACESSOS_PADRAO = {"admin": ["usuarios", "mapa", "mapa_interpolado"], "usuario": ["mapa"]}
 _RANK_NIVEL = {"usuario": 0, "admin": 1, "master": 2}
 
 
@@ -2571,6 +2574,9 @@ def _acessos_por_nivel():
         acessos = g._acessos_por_nivel = {
             nivel: set(salvo.get(nivel, padrao)) for nivel, padrao in ACESSOS_PADRAO.items()
         }
+        if salvo and not salvo.get("_com_mapa"):
+            for abas in acessos.values():
+                abas.add("mapa")
     return acessos
 
 
@@ -2727,8 +2733,13 @@ def service_worker():
 @app.route("/")
 def index():
     if current_user.is_authenticated:
-        return redirect(_inicio_cliente() if current_user.is_cliente else url_for("mapa"))
+        return redirect(_inicio_cliente() if current_user.is_cliente else _inicio_equipe())
     return redirect(url_for("login"))
+
+
+def _inicio_equipe():
+    """Depois do login a equipe entra no Mapa; sem acesso a ele (agora aba de Configuracoes), em Alertas."""
+    return url_for("mapa") if pode_acessar_aba("mapa") else url_for("dashboard")
 
 
 def _inicio_cliente():
@@ -2760,7 +2771,7 @@ def login():
         row = models.get_user_by_username(username)
         if row and check_password_hash(row["password_hash"], password):
             login_user(User(row), remember=lembrar)
-            return redirect(url_for("index") if row["is_cliente"] else url_for("mapa"))
+            return redirect(url_for("index") if row["is_cliente"] else _inicio_equipe())
         if row and row["temp_password_hash"] and _senha_temporaria_valida(row) \
                 and check_password_hash(row["temp_password_hash"], password):
             # Senha de "esqueci a senha" -- uso unico, apaga na hora (nao
@@ -2825,7 +2836,7 @@ def login_google_retorno():
         return redirect(url_for("login"))
     row = contas[0]
     login_user(User(row), remember=True)
-    return redirect(url_for("index") if row["is_cliente"] else url_for("mapa"))
+    return redirect(url_for("index") if row["is_cliente"] else _inicio_equipe())
 
 
 def _senha_temporaria_valida(row):
@@ -2964,7 +2975,7 @@ def _forcar_definir_senha():
 @login_required
 def definir_nova_senha():
     if not session.get("deve_definir_senha"):
-        return redirect(url_for("mapa"))
+        return redirect(_inicio_equipe())
     if request.method == "POST":
         nova = request.form.get("senha_nova", "")
         confirmar = request.form.get("senha_confirmar", "")
@@ -2976,7 +2987,7 @@ def definir_nova_senha():
             models.set_user_password(int(current_user.id), nova)
             session.pop("deve_definir_senha", None)
             flash("Senha definida com sucesso.", "success")
-            return redirect(url_for("mapa"))
+            return redirect(_inicio_equipe())
     return render_template("definir_nova_senha.html")
 
 
@@ -3663,6 +3674,8 @@ def _country_map_context():
 @app.route("/mapa")
 @login_required
 def mapa():
+    if not current_user.is_cliente and not pode_acessar_aba("mapa"):
+        abort(403)
     contexto = _contexto_mapa()
     return render_template("mapa.html", **contexto)
 
@@ -4553,7 +4566,7 @@ def _save_response(message, endpoint=None, ok=True, extra=None, **redirect_kwarg
     if request.headers.get("X-Autosave") == "1":
         return {"ok": ok, "message": message, **(extra or {})}
     flash(message, "success" if ok else "error")
-    return redirect(url_for(endpoint, **redirect_kwargs)) if endpoint else redirect(request.referrer or url_for("mapa"))
+    return redirect(url_for(endpoint, **redirect_kwargs)) if endpoint else redirect(request.referrer or _inicio_equipe())
 
 
 @app.route("/recommendations/pdf/<path:site_name>")
@@ -6922,7 +6935,7 @@ def change_password():
             return {"ok": not erro, "message": erro or "Senha alterada."}
         if not erro:
             flash("Senha alterada com sucesso.", "success")
-            return redirect(url_for("mapa"))
+            return redirect(_inicio_equipe())
         flash(erro, "error")
     return render_template("change_password.html")
 
@@ -6976,6 +6989,7 @@ def admin_acessos():
             nivel: sorted(c for c in request.form.getlist(f"abas_{nivel}") if c in validas)
             for nivel in ACESSOS_PADRAO
         }
+        novo["_com_mapa"] = True
         models.set_setting(_ACESSOS_KEY, json.dumps(novo))
         g._acessos_por_nivel = None
         return _save_response("Acessos atualizados.", "admin_acessos")
@@ -9695,6 +9709,7 @@ MENU_CONFIG = [
     ("usuarios", "Usuários", "admin_users", "usuarios"),
     ("doencas", "Doenças e Culturas", "admin_doencas", "doencas"),
     ("fungicidas", "Manejo e Fungicidas", "admin_fungicidas", "fungicidas"),
+    ("mapa", "Mapa", "mapa", "mapa"),
     ("mapa_interpolado", "Mapas de Estudo", "mapa_interpolado", "mapa_interpolado"),
     ("solo", "Mapas de Solo", "solo", "solo"),
     ("ndvi", "Mapas de NDVI", "ndvi", "ndvi"),
@@ -9715,8 +9730,19 @@ def _ordem_menu_config():
     except ValueError:
         salvo = []
     padrao = [m[0] for m in MENU_CONFIG]
-    salvo = [c for c in salvo if c in padrao]
-    return salvo + [c for c in padrao if c not in salvo]  # item novo vai pro fim
+    ordem = [c for c in salvo if c in padrao]
+    # Item novo entre dois que ja' estao na ordem salva entra logo antes do que o segue no padrao (o Mapa antes de
+    # Mapas de Estudo -- pedido do Alan, 04/12/2026); os outros que faltam vao pro fim, na ordem padrao.
+    fim = []
+    for i, chave in enumerate(padrao):
+        if chave in ordem:
+            continue
+        antes, depois = (padrao[i - 1] if i else None), (padrao[i + 1] if i + 1 < len(padrao) else None)
+        if antes in ordem and depois in ordem:
+            ordem.insert(ordem.index(depois), chave)
+        else:
+            fim.append(chave)
+    return ordem + fim
 
 
 def _menu_config_do_usuario():

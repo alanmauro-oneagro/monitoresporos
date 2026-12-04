@@ -153,7 +153,7 @@
         <button type="button" class="navbar-toggler" id="navToggleBtn" aria-label="Abrir menu">
             <span class="navbar-toggler-icon"></span>
         </button>
-        {% set _admin_dropdown_endpoints = ['admin_users', 'admin_doencas', 'admin_fungicidas', 'mapa_interpolado', 'ndvi', 'whatsapp_gerenciamento', 'admin_exportar', 'admin_exportar_download', 'fazendas_ocultas', 'solo', 'admin_acessos', 'admin_planos', 'admin_solicitacoes'] %}
+        {% set _admin_dropdown_endpoints = ['mapa', 'admin_users', 'admin_doencas', 'admin_fungicidas', 'mapa_interpolado', 'ndvi', 'whatsapp_gerenciamento', 'admin_exportar', 'admin_exportar_download', 'fazendas_ocultas', 'solo', 'admin_acessos', 'admin_planos', 'admin_solicitacoes'] %}
         <div class="d-none d-lg-flex flex-column flex-lg-row gap-2 gap-lg-3 align-items-lg-center justify-content-lg-end w-100" id="mainNavMenu">
             {% if menu_site_cliente is not none %}
             {# Cliente de plano: so' as abas do site que o plano libera + volta pro app. #}
@@ -162,7 +162,6 @@
             <a class="nav-link text-white{% if request.endpoint == ep or (ep == 'recommendations_default' and request.endpoint == 'recommendations') %} tab-ativa{% endif %}" href="{{ url_for(ep) }}">{{ rotulo }}</a>
             {% endfor %}
             {% else %}
-            <a class="nav-link text-white{% if request.endpoint == 'mapa' %} tab-ativa{% endif %}" href="{{ url_for('mapa') }}">Mapa</a>
             {% if current_user.is_master %}<a class="nav-link text-white{% if request.endpoint == 'mapa_1' %} tab-ativa{% endif %}" href="{{ url_for('mapa_1') }}">Mapa Doenças</a>{% endif %}
             <a class="nav-link text-white{% if request.endpoint == 'dashboard' %} tab-ativa{% endif %}" href="{{ url_for('dashboard') }}">Alertas</a>
             <a class="nav-link text-white{% if request.endpoint == 'graficos' %} tab-ativa{% endif %}" href="{{ url_for('graficos') }}">Gráficos</a>

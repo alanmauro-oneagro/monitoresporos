@@ -22,10 +22,16 @@ Mantido por: Alan Mauro (OneAgro, alan.mauro@outlook.com), unico responsavel pel
 **Niveis de acesso (pedido do Alan, 19/10/2026): Usuario, Administrador
 e Master.** Usuario (`is_admin=0`) ve so' as fazendas liberadas; Administrador
 (`is_admin=1`) ve todas as fazendas. Quais abas do menu Configuracoes
-(Usuarios, Doencas, Fungicidas, Mapas de Estudo, Mapas de Solo, NDVI,
+(Usuarios, Doencas, Fungicidas, Mapa, Mapas de Estudo, Mapas de Solo, NDVI,
 Envios) cada um desses dois niveis abre e' o Master que decide na aba
 **Acessos** (`/admin/acessos`, `ABAS_CONFIG`, setting `acessos_por_nivel`;
-padrao: Administrador = Usuarios + Mapas de Estudo, Usuario = nenhuma).
+padrao: Administrador = Usuarios + Mapa + Mapas de Estudo, Usuario = Mapa).
+**Aba Mapa em Configuracoes** (pedido do Alan, 04/12/2026): saiu do menu de cima e virou item de Configuracoes logo
+antes de Mapas de Estudo (chave `mapa` em `ABAS_CONFIG`/`MENU_CONFIG`; a rota `/mapa` recusa a equipe sem acesso, o
+cliente continua pelo plano -- `site_mapa`, menu do cliente nao mudou). Acesso gravado antes disso (sem a marca
+`_com_mapa` no setting) da' o Mapa aos dois niveis ate' o Master salvar Gerenciar Acessos. Depois do login a equipe
+entra no Mapa ou, sem acesso, em Alertas (`_inicio_equipe`). Item novo do menu entre dois que ja' estao na ordem salva
+entra antes do seguinte no padrao (`_ordem_menu_config`); os outros novos continuam no fim.
 **Nomes no menu (pedido do Alan, 01/11/2026)**: "Mapas de NDVI" (rota `ndvi`),
 "Planos e Valores" (`admin_planos`), "Gerenciar Acessos" (`admin_acessos`)
 e "Programação de Envios" (`whatsapp_gerenciamento`, chave `envios`), "Mapas de Solo" (`solo`),
