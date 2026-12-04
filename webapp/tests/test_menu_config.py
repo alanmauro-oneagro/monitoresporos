@@ -100,6 +100,9 @@ class MenuConfigTest(unittest.TestCase):
         finally:
             models.set_setting("acessos_por_nivel", anterior or "")
 
+    def test_master_entra_no_mapa_doencas(self):
+        self.assertTrue(self._logado(models.MASTER_PRINCIPAL).get("/").headers["Location"].endswith("/mapa-1"))
+
     def test_nomes_das_abas(self):
         html = self._logado(models.MASTER_PRINCIPAL).get("/mapa").get_data(as_text=True)
         for nome in ("Mapas de NDVI", "Planos e Valores", "Gerenciar Acessos", "Programação de Envios", "Mapas de Solo",
