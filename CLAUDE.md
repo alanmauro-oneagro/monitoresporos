@@ -29,8 +29,8 @@ padrao: Administrador = Usuarios + Mapa + Mapas de Estudo, Usuario = Mapa).
 **Aba Mapa em Configuracoes** (pedido do Alan, 04/12/2026): saiu do menu de cima e virou item de Configuracoes logo
 antes de Mapas de Estudo (chave `mapa` em `ABAS_CONFIG`/`MENU_CONFIG`; a rota `/mapa` recusa a equipe sem acesso, o
 cliente continua pelo plano -- `site_mapa`, menu do cliente nao mudou). Acesso gravado antes disso (sem a marca
-`_com_mapa` no setting) da' o Mapa aos dois niveis ate' o Master salvar Gerenciar Acessos. Depois do login a equipe
-entra no Mapa ou, sem acesso, em Alertas (`_inicio_equipe`). Item novo do menu entre dois que ja' estao na ordem salva
+`_com_mapa` no setting) da' o Mapa aos dois niveis ate' o Master salvar Gerenciar Acessos. Depois do login o Master
+entra no Mapa Doenças (pedido do Alan, 04/12/2026); o resto da equipe no Mapa ou, sem acesso, em Alertas (`_inicio_equipe`). Item novo do menu entre dois que ja' estao na ordem salva
 entra antes do seguinte no padrao (`_ordem_menu_config`); os outros novos continuam no fim.
 **Nomes no menu (pedido do Alan, 01/11/2026)**: "Mapas de NDVI" (rota `ndvi`),
 "Planos e Valores" (`admin_planos`), "Gerenciar Acessos" (`admin_acessos`)

@@ -2738,7 +2738,10 @@ def index():
 
 
 def _inicio_equipe():
-    """Depois do login a equipe entra no Mapa; sem acesso a ele (agora aba de Configuracoes), em Alertas."""
+    """Depois do login o Master entra no Mapa Doencas (pedido do Alan, 04/12/2026); o resto da equipe no Mapa
+    ou, sem acesso a ele (aba de Configuracoes), em Alertas."""
+    if current_user.is_master:
+        return url_for("mapa_1")
     return url_for("mapa") if pode_acessar_aba("mapa") else url_for("dashboard")
 
 
