@@ -1390,7 +1390,7 @@ site tem que entrar la'.
   plano Avançado) -- "🦠 Mapa de doenças" + Pausar, nome da doenca em destaque (`#m1-doenca-atual`, "N de M" embaixo),
   Culturas e Estações lado a lado (lembradas no navegador, `mapa1.filtros`), uma superficie IDW
   do nivel de esporos (Baixo/Médio/Alto pela ultima leitura) recortada pela area de atendimento, trocando de doenca a
-  cada 2 s (Pausar/Continuar). SEM pinos das fazendas e sem os pontos das estacoes (pedido do Alan, 03/12/2026): so' o
+  cada 2 s (Pausar/Continuar; botoes < e > ao lado do Pausar trocam a doenca na mao e reiniciam os 2 s -- pedido do Alan, 04/12/2026). Abre enquadrando os estados do Brasil que tem estacao (contorno dos estados do IBGE, `enquadrar`, zoom em passos de 0,25 no maior que pega todos; sem IBGE = as estacoes do Brasil). SEM pinos das fazendas e sem os pontos das estacoes (pedido do Alan, 03/12/2026): so' o
   contorno da uniao dos raios (onde dois raios se encontram, fica so' a borda de fora). Doenca entra se tiver leitura nas estacoes escolhidas e for
   de uma cultura marcada (sem cultura marcada = todas; doenca sem cultura na matriz sempre entra). `window.mapaPrincipal`
   expoe o mapa do Leaflet. Teste `Mapa1Test`.

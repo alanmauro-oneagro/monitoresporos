@@ -207,8 +207,34 @@
         botaoPausar.textContent = pausado ? '▶ Continuar' : '⏸ Pausar';
         tocar();
     });
+    // Avanco manual (pedido do Alan, 04/12/2026): < e > ao lado do Pausar; liga o mapa se estiver desligado.
+    function passo(d) {
+        if (!toggleDoencas.checked) { toggleDoencas.checked = true; ligarDoencas(); return; }
+        mostrar(indice + d);
+        tocar();
+    }
+    document.getElementById('m1-anterior').addEventListener('click', function () { passo(-1); });
+    document.getElementById('m1-proxima').addEventListener('click', function () { passo(1); });
 
     // UF de cada estacao do Brasil pelo contorno dos estados do IBGE (raio por estado de Planos e Valores).
+    // Enquadra os estados do Brasil que tem estacao, no maior zoom que pega todas (pedido do Alan, 04/12/2026).
+    function enquadrar(g) {
+        var br = estacoes.filter(function (e) { return e.pais === 'BR' && isFinite(e.lat) && isFinite(e.lon); });
+        var lim = null;
+        if (g && window.turf && br.length) {
+            var feats = g.features.filter(function (f) {
+                return br.some(function (e) { return turf.booleanPointInPolygon(turf.point([e.lon, e.lat]), f); });
+            });
+            if (feats.length) {
+                var b = turf.bbox({ type: 'FeatureCollection', features: feats });
+                lim = L.latLngBounds([b[1], b[0]], [b[3], b[2]]);
+            }
+        }
+        if (!lim && br.length) lim = L.latLngBounds(br.map(function (e) { return [e.lat, e.lon]; }));
+        if (!lim) lim = L.latLngBounds([-33.8, -74], [5.3, -34.8]);
+        map.options.zoomSnap = 0.25;
+        map.fitBounds(lim, { padding: [10, 10] });
+    }
     function pronto() {
         montarQuadros();
     }
@@ -224,6 +250,7 @@
                     });
                 });
             }
-        }).catch(function () {}).then(pronto);
+            enquadrar(g);
+        }).catch(function () { enquadrar(null); }).then(pronto);
 })();
 </script>
