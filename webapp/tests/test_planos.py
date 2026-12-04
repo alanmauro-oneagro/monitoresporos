@@ -2598,7 +2598,7 @@ class Mapa1Test(unittest.TestCase):
         webapp.app.config["TESTING"] = True
         master = self._cliente("Zzz Mapa1 Master", is_master=True)
         html = master.get("/mapa-1").get_data(as_text=True)
-        self.assertIn("Mapa 1", html)
+        self.assertIn("Mapa Doenças", html)
         if "farm-map" in html:  # sem fazenda com coordenada a tela mostra so' o aviso
             self.assertIn("m1-doencas-toggle", html)
             self.assertIn("m1-anterior", html)

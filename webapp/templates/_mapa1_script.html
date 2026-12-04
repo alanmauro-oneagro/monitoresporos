@@ -207,12 +207,19 @@
         botaoPausar.textContent = pausado ? '▶ Continuar' : '⏸ Pausar';
         tocar();
     });
-    // Avanco manual (pedido do Alan, 04/12/2026): < e > ao lado do Pausar; liga o mapa se estiver desligado.
+    // Avanco manual (pedidos do Alan, 04/12/2026): < e > ao lado do Pausar. Nao ligam o mapa (ficam desativados com
+    // ele desligado) e nao ligam a troca automatica: trocar na mao pausa.
+    var botoesPasso = [document.getElementById('m1-anterior'), document.getElementById('m1-proxima')];
+    function atualizarPasso() { botoesPasso.forEach(function (b) { b.disabled = !toggleDoencas.checked; }); }
     function passo(d) {
-        if (!toggleDoencas.checked) { toggleDoencas.checked = true; ligarDoencas(); return; }
+        if (!toggleDoencas.checked) return;
+        pausado = true;
+        botaoPausar.textContent = '▶ Continuar';
+        clearInterval(timer);
         mostrar(indice + d);
-        tocar();
     }
+    toggleDoencas.addEventListener('change', atualizarPasso);
+    atualizarPasso();
     document.getElementById('m1-anterior').addEventListener('click', function () { passo(-1); });
     document.getElementById('m1-proxima').addEventListener('click', function () { passo(1); });
 
