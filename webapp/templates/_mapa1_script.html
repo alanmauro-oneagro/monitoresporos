@@ -68,7 +68,6 @@
     });
 
     // ---- Mapa de doencas ----
-    var toggleDoencas = document.getElementById('m1-doencas-toggle');
     var rotuloAtual = document.getElementById('m1-doenca-atual');
     var botaoPausar = document.getElementById('m1-pausar');
     var contadorAtual = document.getElementById('m1-contador');
@@ -188,18 +187,10 @@
         mostrar(0);
         tocar();
     }
-    function desligarDoencas() {
-        clearInterval(timer);
-        if (overlay) { map.removeLayer(overlay); overlay = null; }
-        map.removeLayer(pontos); pontos.clearLayers(); contornoDe = null;
-        rotuloAtual.textContent = '-';
-        contadorAtual.textContent = '';
-    }
     function mudouFiltro() {
         lembrar();
-        if (toggleDoencas.checked) ligarDoencas(); else montarQuadros();
+        ligarDoencas();
     }
-    toggleDoencas.addEventListener('change', function () { if (toggleDoencas.checked) ligarDoencas(); else desligarDoencas(); });
     boxCulturas.addEventListener('change', mudouFiltro);
     boxEstacoes.addEventListener('change', mudouFiltro);
     botaoPausar.addEventListener('click', function () {
@@ -207,19 +198,13 @@
         botaoPausar.textContent = pausado ? '▶ Continuar' : '⏸ Pausar';
         tocar();
     });
-    // Avanco manual (pedidos do Alan, 04/12/2026): < e > ao lado do Pausar. Nao ligam o mapa (ficam desativados com
-    // ele desligado) e nao ligam a troca automatica: trocar na mao pausa.
-    var botoesPasso = [document.getElementById('m1-anterior'), document.getElementById('m1-proxima')];
-    function atualizarPasso() { botoesPasso.forEach(function (b) { b.disabled = !toggleDoencas.checked; }); }
+    // Avanco manual (pedidos do Alan, 04/12/2026): < e > ao lado do Pausar; trocar na mao pausa a troca automatica.
     function passo(d) {
-        if (!toggleDoencas.checked) return;
         pausado = true;
         botaoPausar.textContent = '▶ Continuar';
         clearInterval(timer);
         mostrar(indice + d);
     }
-    toggleDoencas.addEventListener('change', atualizarPasso);
-    atualizarPasso();
     document.getElementById('m1-anterior').addEventListener('click', function () { passo(-1); });
     document.getElementById('m1-proxima').addEventListener('click', function () { passo(1); });
 
@@ -242,8 +227,9 @@
         map.options.zoomSnap = 0.25;
         map.fitBounds(lim, { padding: [10, 10] });
     }
+    // Mapa de doencas sempre ligado (pedido do Alan, 04/12/2026): sem o botao de ligar.
     function pronto() {
-        montarQuadros();
+        ligarDoencas();
     }
     fetch('https://servicodados.ibge.gov.br/api/v3/malhas/paises/BR?formato=application/vnd.geo+json&intrarregiao=UF')
         .then(function (r) { return r.ok ? r.json() : null; })
