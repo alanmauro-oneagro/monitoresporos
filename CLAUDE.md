@@ -347,7 +347,7 @@ sem parenteses ("🦠 Monitorar doenças", "☁️ Somente clima", "📐 Estudo 
 viabilidade = tabela PROPRIA `pontos_estudo` (`models.criar/atualizar/excluir_ponto_estudo`), so'
 nesta tela -- nao vira fazenda, nao liga em nada (projeto de venda de estacao); nas rotas
 adicionar/editar/remover do Mapas de Estudo o `site_name` "estudo:<id>" (`_ponto_estudo_do_form`).
-Pino LILAS claro (`#e5dbff`, pedido do Alan, 12/11/2026) + circulo tracejado do raio. **Pino do Mapas de
+Pino LILAS claro (`#e5dbff`, pedido do Alan, 12/11/2026) + circulo tracejado do raio. **Ponto fora da cobertura** (pedido do Alan, 05/12/2026): ponto de doenca sem estacao no raio aparece no mapa com pino CINZA claro (`PIN_COR_FORA` `#dee2e6`, `fora_cobertura`) e, no balao e no cartao, "⚪ Fora da área de cobertura de uma estação ativa" + as 3 estacoes ativas mais proximas (fazenda real com coordenada, nao oculta e nao bloqueada) com a distancia em km e em metros (`app._estacoes_mais_proximas`). Teste `PontoForaDaCoberturaTest`. **Pino do Mapas de
 Estudo so' marca** (pedido do Alan, 12/11/2026): balao so' com nome, tipo e sinal -- sem quadro de esporos,
 sem levar pra Manejos (clique na fazenda real so' abre o balao; ponto criado abre o Editar); sem a
 "BioScout mais proxima".

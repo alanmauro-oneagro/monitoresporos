@@ -3821,6 +3821,10 @@ def mapa_interpolado():
     site_countries = models.get_all_site_countries()
     pontos_virtuais = []
     planos_proprios = models.get_planos_fazendas()
+    # Estacoes ativas (fazenda real com coordenada, nao oculta e com leitura
+    # recente) pra mostrar as mais proximas do ponto fora da cobertura
+    # (pedido do Alan, 05/12/2026).
+    estacoes_ativas = {s["site"]: (s["lat"], s["lon"]) for s in sites_data if not s["inativo"]}
     for vf in models.get_all_virtual_farms():
         tipo = vf.get("tipo") or "doenca"
         if tipo == "clima":
@@ -3848,10 +3852,14 @@ def mapa_interpolado():
             "cliente": clientes_site.get(vf["site_name"]),
             "grupo": _grupo_economico_da_fazenda(vf["site_name"]),
             "plano_proprio": planos_proprios.get(vf["site_name"]) or {},
+            "fora_cobertura": tipo == "doenca" and not estacoes_usadas,
+            "estacoes_proximas": _estacoes_mais_proximas(vf["lat"], vf["lon"], estacoes_ativas)
+            if tipo == "doenca" and not estacoes_usadas else [],
         })
         # Fazenda do cliente (plano) aparece sempre, com o pino verde-claro, mesmo
         # sem fazenda real no raio ainda (pedido do Alan, 08/11/2026).
-        if (cards or tipo == "clima" or vf["site_name"] in sites_plano) and vf["site_name"] not in desativadas:
+        fora = tipo == "doenca" and not estacoes_usadas
+        if (cards or fora or tipo == "clima" or vf["site_name"] in sites_plano) and vf["site_name"] not in desativadas:
             sites_data.append({
                 "site": vf["site_name"], "nome_exibicao": vf["nome"], "lat": vf["lat"], "lon": vf["lon"], "virtual": True,
                 "de_plano": vf["site_name"] in sites_plano,
@@ -3861,6 +3869,8 @@ def mapa_interpolado():
                 "raio_km": vf["raio_km"],
                 "estacoes_usadas": estacoes_usadas,
                 "inativo": bool(cards) and _nivel_dados_site(vf["site_name"], cards) == "bloqueado",
+                "fora_cobertura": fora,
+                "estacoes_proximas": pontos_virtuais[-1]["estacoes_proximas"],
             })
 
     sites_data.sort(key=lambda s: _ordem_fazenda(s["site"]))
@@ -3913,6 +3923,19 @@ def mapa_interpolado():
         operadoras_sinal=[{"nome": o, "cor": sinal_celular.cor(o)} for o in sinal_celular.operadoras()],
         **_country_map_context(),
     )
+
+
+def _estacoes_mais_proximas(lat, lon, estacoes, n=3):
+    """As n estacoes (fazendas reais) mais proximas: nome e distancia em km
+    e em metros."""
+    dist = sorted(
+        (virtual_farms._haversine_km(lat, lon, elat, elon), site) for site, (elat, elon) in estacoes.items()
+    )[:n]
+    return [{
+        "nome": _nome_exibicao(site), "km": round(d, 1), "m": int(round(d * 1000)),
+        "km_txt": f"{d:,.1f}".replace(",", "X").replace(".", ",").replace("X", "."),
+        "m_txt": f"{int(round(d * 1000)):,}".replace(",", "."),
+    } for d, site in dist]
 
 
 @app.route("/solo")
