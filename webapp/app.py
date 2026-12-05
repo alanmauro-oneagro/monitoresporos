@@ -4687,9 +4687,8 @@ def fazendas():
             secoes = []
             for momento, momento_label in grades:
                 caixas = _caixas_de_produtos(existentes, safra, momento)
-                preenchidas = len(caixas)
                 caixas.append({"data": "", "data_texto": False, "talhao": "", "quimicos": "", "biologicos": ""})
-                secoes.append({"momento": momento, "titulo": momento_label, "caixas": caixas, "preenchidas": preenchidas})
+                secoes.append({"momento": momento, "titulo": momento_label, "caixas": caixas})
 
             plantio_linhas = list(plantio_existente.get(safra, []))
             # So' de exibicao -- um <input type="date"> fica em branco pra
