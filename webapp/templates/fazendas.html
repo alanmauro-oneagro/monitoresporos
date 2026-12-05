@@ -7,6 +7,8 @@
    caber mais fazendas na tela sem precisar rolar tanto. O conteudo de
    dentro (quando expandida) nao e' afetado. */
 .farm-toggle { font-size: 1rem; }
+.sugestoes-linha { position: absolute; z-index: 1080; max-height: 14rem; overflow-y: auto; background: #fff; }
+
 [data-site].card { margin-bottom: 0.5rem !important; }
 [data-site] > .card-body { padding-top: 0.6rem; padding-bottom: 0.6rem; }
 /* Sinal de celular abaixo do nome (ver _sinal_celular.linha): discreto,
@@ -46,9 +48,7 @@
 <!-- Catalogo de autocompletar (Produtos/Aplicacoes/Plantio) -- renderizado
      UMA VEZ so', compartilhado entre todas as fazendas/safras da pagina
      (cresce sozinho a cada save, ver models._catalogar_produto/_catalogar_variedade). -->
-<datalist id="catalogo-nomes-quimico">{% for nome in catalogo_produtos.quimico | map(attribute='nome') | unique %}<option value="{{ nome }}">{% endfor %}</datalist>
 <datalist id="catalogo-ia-quimico">{% for p in catalogo_produtos.quimico if p.ingrediente_ativo %}<option value="{{ p.ingrediente_ativo }}">{% endfor %}</datalist>
-<datalist id="catalogo-nomes-biologico">{% for nome in catalogo_produtos.biologico | map(attribute='nome') | unique %}<option value="{{ nome }}">{% endfor %}</datalist>
 <datalist id="catalogo-ia-biologico">{% for p in catalogo_produtos.biologico if p.ingrediente_ativo %}<option value="{{ p.ingrediente_ativo }}">{% endfor %}</datalist>
 <datalist id="catalogo-variedades">{% for v in catalogo_variedades %}<option value="{{ v }}">{% endfor %}</datalist>
 {% for site_group in sites_data %}
@@ -108,8 +108,8 @@
                                         <tr>
                                             <td data-label="Data aplicação"><input type="text" name="cx_data_{{ secao.momento }}" class="form-control form-control-sm" value="{{ cx.data }}"></td>
                                             <td data-label="Talhão"><input type="text" name="cx_talhao_{{ secao.momento }}" class="form-control form-control-sm" value="{{ cx.talhao }}"></td>
-                                            <td data-label="Fungicidas químicos" class="campo-largo"><textarea name="cx_quimicos_{{ secao.momento }}" rows="1" class="form-control form-control-sm auto-grow-textarea">{{ cx.quimicos }}</textarea></td>
-                                            <td data-label="Fungicidas biológicos" class="campo-largo"><textarea name="cx_biologicos_{{ secao.momento }}" rows="1" class="form-control form-control-sm auto-grow-textarea">{{ cx.biologicos }}</textarea></td>
+                                            <td data-label="Fungicidas químicos" class="campo-largo"><textarea name="cx_quimicos_{{ secao.momento }}" rows="1" data-sugestoes="quimico" autocomplete="off" class="form-control form-control-sm auto-grow-textarea">{{ cx.quimicos }}</textarea></td>
+                                            <td data-label="Fungicidas biológicos" class="campo-largo"><textarea name="cx_biologicos_{{ secao.momento }}" rows="1" data-sugestoes="biologico" autocomplete="off" class="form-control form-control-sm auto-grow-textarea">{{ cx.biologicos }}</textarea></td>
                                         </tr>
                                         {% endfor %}
                                     </tbody>
@@ -181,8 +181,8 @@
                                     <tr>
                                         <td data-label="Data aplicação"><input type="text" name="data_aplicacao" class="form-control form-control-sm" value="{{ linha.data_aplicacao }}"></td>
                                         <td data-label="Talhão"><input type="text" name="talhao" class="form-control form-control-sm" value="{{ linha.talhao }}"></td>
-                                        <td data-label="Fungicidas químicos" class="campo-largo"><textarea name="fungicidas_quimicos" rows="1" class="form-control form-control-sm auto-grow-textarea">{{ linha.fungicidas_quimicos }}</textarea></td>
-                                        <td data-label="Fungicidas biológicos" class="campo-largo"><textarea name="fungicidas_biologicos" rows="1" class="form-control form-control-sm auto-grow-textarea">{{ linha.fungicidas_biologicos }}</textarea></td>
+                                        <td data-label="Fungicidas químicos" class="campo-largo"><textarea name="fungicidas_quimicos" rows="1" data-sugestoes="quimico" autocomplete="off" class="form-control form-control-sm auto-grow-textarea">{{ linha.fungicidas_quimicos }}</textarea></td>
+                                        <td data-label="Fungicidas biológicos" class="campo-largo"><textarea name="fungicidas_biologicos" rows="1" data-sugestoes="biologico" autocomplete="off" class="form-control form-control-sm auto-grow-textarea">{{ linha.fungicidas_biologicos }}</textarea></td>
                                     </tr>
                                     {% endfor %}
                                 </tbody>
@@ -284,6 +284,95 @@ document.querySelectorAll('table.produtos-table tbody').forEach(function (tbody)
 // acima clona depois do carregamento da pagina, sem precisar religar
 // nada.
 var CATALOGO_PRODUTOS = {{ catalogo_produtos | tojson }};
+// Sugestoes de produto em CADA linha da caixa de fungicidas (pedido do Alan, 05/12/2026): a lista filtra pelo que
+// esta' escrito na linha do cursor; seta pra cima/baixo escolhe, Enter/Tab/clique troca a linha; sem item marcado,
+// Enter abre outra linha (outro produto).
+(function () {
+    var lista = document.createElement('div');
+    lista.className = 'sugestoes-linha list-group shadow-sm';
+    lista.style.display = 'none';
+    document.body.appendChild(lista);
+    var alvo = null, marcado = -1;
+    function linhaAtual(t) {
+        var v = t.value, pos = t.selectionStart;
+        var ini = v.lastIndexOf('\n', pos - 1) + 1, fim = v.indexOf('\n', pos);
+        if (fim === -1) fim = v.length;
+        return { ini: ini, fim: fim, texto: v.slice(ini, fim) };
+    }
+    function semAcento(x) { return x.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
+    function fechar() { lista.style.display = 'none'; lista.innerHTML = ''; marcado = -1; }
+    function marcar(i) {
+        var itens = lista.children;
+        if (!itens.length) return;
+        marcado = (i + itens.length) % itens.length;
+        Array.prototype.forEach.call(itens, function (el, k) { el.classList.toggle('active', k === marcado); });
+        itens[marcado].scrollIntoView({ block: 'nearest' });
+    }
+    function escolher(nome) {
+        var t = alvo, l = linhaAtual(t);
+        t.value = t.value.slice(0, l.ini) + nome + t.value.slice(l.fim);
+        var pos = l.ini + nome.length;
+        t.setSelectionRange(pos, pos);
+        fechar();
+        t.focus();
+        t.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    function mostrar(t) {
+        alvo = t;
+        var termo = semAcento(linhaAtual(t).texto.trim());
+        var vistos = {}, nomes = [];
+        (CATALOGO_PRODUTOS[t.dataset.sugestoes] || []).forEach(function (p) {
+            var nome = (p.nome || '').trim(), chave = semAcento(nome);
+            if (!nome || vistos[chave] || chave === termo) return;
+            if (termo && chave.indexOf(termo) === -1) return;
+            vistos[chave] = 1;
+            nomes.push(nome);
+        });
+        nomes.sort(function (a, b) {
+            var pa = semAcento(a).indexOf(termo) === 0 ? 0 : 1, pb = semAcento(b).indexOf(termo) === 0 ? 0 : 1;
+            return pa - pb || a.localeCompare(b, 'pt-BR');
+        });
+        lista.innerHTML = '';
+        marcado = -1;
+        nomes.slice(0, 30).forEach(function (nome) {
+            var b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'list-group-item list-group-item-action py-1 px-2 small';
+            b.textContent = nome;
+            b.addEventListener('mousedown', function (e) { e.preventDefault(); escolher(nome); });
+            lista.appendChild(b);
+        });
+        if (!nomes.length) { fechar(); return; }
+        var r = t.getBoundingClientRect();
+        lista.style.left = (r.left + window.scrollX) + 'px';
+        lista.style.top = (r.bottom + window.scrollY) + 'px';
+        lista.style.width = r.width + 'px';
+        lista.style.display = 'block';
+    }
+    document.addEventListener('input', function (e) {
+        if (e.target.dataset && e.target.dataset.sugestoes) mostrar(e.target);
+    });
+    document.addEventListener('focusin', function (e) {
+        if (e.target.dataset && e.target.dataset.sugestoes) mostrar(e.target);
+    });
+    document.addEventListener('click', function (e) {
+        if (e.target.dataset && e.target.dataset.sugestoes) mostrar(e.target);
+    });
+    document.addEventListener('focusout', function (e) {
+        if (e.target === alvo) setTimeout(fechar, 150);
+    });
+    document.addEventListener('keydown', function (e) {
+        var t = e.target;
+        if (!t.dataset || !t.dataset.sugestoes || lista.style.display === 'none' || t !== alvo) return;
+        if (e.key === 'ArrowDown') { e.preventDefault(); marcar(marcado + 1); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); marcar(marcado - 1); }
+        else if ((e.key === 'Enter' || e.key === 'Tab') && marcado >= 0) { e.preventDefault(); escolher(lista.children[marcado].textContent); }
+        else if (e.key === 'Escape') { fechar(); }
+        else if (e.key === 'Enter') { fechar(); }
+    });
+    window.addEventListener('resize', fechar);
+})();
+
 function _catalogoTipoDoNome(nomeAtributo) {
     if (nomeAtributo.endsWith('_quimico')) return 'quimico';
     if (nomeAtributo.endsWith('_biologico')) return 'biologico';
