@@ -226,7 +226,8 @@ class PontoForaDaCoberturaTest(unittest.TestCase):
         self.assertEqual([p["km"] for p in proximas], sorted(p["km"] for p in proximas))
         self.assertLess(abs(proximas[0]["m"] - proximas[0]["km"] * 1000), 50)
         self.assertIn("Fora da área de cobertura de uma estação ativa", html)
-        self.assertIn(f"{proximas[0]['km_txt']} km ({proximas[0]['m_txt']} m)", html)
+        self.assertIn(f"{proximas[0]['km_txt']} km</li>", html)
+        self.assertNotIn("este ponto não gera estimativa", html)
         self.assertIn("PIN_COR_FORA", html)
 
 
