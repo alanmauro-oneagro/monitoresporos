@@ -228,3 +228,34 @@ class PontoForaDaCoberturaTest(unittest.TestCase):
         self.assertIn("Fora da área de cobertura de uma estação ativa", html)
         self.assertIn(f"{proximas[0]['km_txt']} km ({proximas[0]['m_txt']} m)", html)
         self.assertIn("PIN_COR_FORA", html)
+
+
+class AdicionarPontoConfereCamposTest(unittest.TestCase):
+    """Adicionar Ponto: erro de cada campo ao sair dele e criar por fetch sem perder o
+    que foi digitado (pedido do Alan, 05/12/2026)."""
+
+    def _cliente(self):
+        webapp.app.config["TESTING"] = True
+        if not models.get_user_by_username("Zzz Teste Master Add"):
+            models.create_user("Zzz Teste Master Add", "x", is_master=True)
+        c = webapp.app.test_client()
+        with c.session_transaction() as s:
+            s["_user_id"] = str(models.get_user_by_username("Zzz Teste Master Add")["id"])
+            s["_fresh"] = True
+        return c
+
+    def test_confere_e_cria(self):
+        c = self._cliente()
+        erros = c.post("/mapa-interpolado/adicionar/conferir", data={"nome": "", "lat": "abc", "lon": "-55,7", "raio_km": "0"}).get_json()["erros"]
+        self.assertEqual(set(erros), {"nome", "lat", "raio_km"})
+        dados = {"tipo": "doenca", "nome": "Zzz Ponto Virgula", "lat": "-12,5", "lon": "-55,7", "raio_km": "36", "country_code": "BR"}
+        r = c.post("/mapa-interpolado/adicionar", data=dados, headers={"X-Autosave": "1"}).get_json()
+        self.assertTrue(r["ok"])
+        vf = next(v for v in models.get_all_virtual_farms() if v["nome"] == "Zzz Ponto Virgula")
+        self.assertEqual((vf["lat"], vf["lon"]), (-12.5, -55.7))
+        r = c.post("/mapa-interpolado/adicionar", data=dados, headers={"X-Autosave": "1"}).get_json()
+        self.assertFalse(r["ok"])
+        self.assertIn("nome", r["erros"])
+        html = c.get("/mapa-interpolado").get_data(as_text=True)
+        self.assertIn('data-erro="lat"', html)
+        self.assertIn("mapaEstudos.rascunhoPonto", html)
