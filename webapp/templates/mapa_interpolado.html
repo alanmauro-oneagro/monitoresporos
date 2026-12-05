@@ -102,6 +102,7 @@
                     <div class="border rounded p-2 mb-3 d-flex align-items-center gap-2 flex-wrap" style="background:#faf8ff;">
                         <label class="form-label small fw-bold mb-0" for="novo-raio">Raio (km)</label>
                         <input type="number" name="raio_km" id="novo-raio" class="form-control form-control-sm" style="max-width: 100px;" min="1" step="1" value="120" required>
+                        <div class="invalid-feedback w-100" data-erro="raio_km"></div>
                         <span class="text-muted small w-100 d-none" id="novo-raio-nota-clima">Não usado em ponto "só clima" -- nenhuma interpolação de doença acontece aqui.</span>
                         <span class="text-muted small w-100 d-none" id="novo-raio-nota-estudo">Estudo de viabilidade: o raio só desenha a área de cobertura no mapa. O ponto fica só nesta tela, não vira fazenda.</span>
                     </div>
@@ -113,6 +114,7 @@
                     <div class="mb-2">
                         <label class="form-label small text-muted mb-1">Nome da Fazenda</label>
                         <input type="text" name="nome" class="form-control form-control-sm" placeholder="Ex.: Área Norte" required>
+                        <div class="invalid-feedback" data-erro="nome"></div>
                     </div>
                     {% if current_user.is_master %}
                     {# Plano e cortesia da fazenda (ex-"+ Novo cliente" da aba Usuarios; pedido do Alan, 23/11/2026). #}
@@ -140,13 +142,16 @@
                     </div>
                     <div class="mb-2">
                         <label class="form-label small text-muted mb-1">Latitude</label>
-                        <input type="text" name="lat" id="novo-lat" class="form-control form-control-sm" required>
+                        <input type="text" name="lat" id="novo-lat" class="form-control form-control-sm" inputmode="decimal" required>
+                        <div class="invalid-feedback" data-erro="lat"></div>
                     </div>
                     <div class="mb-3">
                         <label class="form-label small text-muted mb-1">Longitude</label>
-                        <input type="text" name="lon" id="novo-lon" class="form-control form-control-sm" required>
+                        <input type="text" name="lon" id="novo-lon" class="form-control form-control-sm" inputmode="decimal" required>
+                        <div class="invalid-feedback" data-erro="lon"></div>
                     </div>
 
+                    <div class="small text-muted mb-2" id="rascunho-status"></div>
                     <div class="d-flex gap-2">
                         <button type="submit" class="btn btn-sm btn-success">➕ Criar ponto</button>
                         <button type="button" id="limpar-ponto-btn" class="btn btn-sm btn-secondary" title="Remove o pino e o circulo de previa do mapa e limpa latitude/longitude -- nada e' criado ate clicar em Criar ponto, entao um clique sem querer no mapa pode ser desfeito por aqui">🧹 Limpar ponto</button>
@@ -854,6 +859,90 @@
     // sem querer antes da pessoa conferir os dados.
     document.getElementById('form-novo-ponto').addEventListener('keydown', function (e) {
         if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') { e.preventDefault(); }
+    });
+
+    // Adicionar Ponto (pedido do Alan, 05/12/2026): cada campo fica guardado
+    // neste navegador assim que e' preenchido (recarregar a pagina nao perde
+    // nada) e e' conferido no servidor ao sair dele -- o erro aparece embaixo
+    // do campo na hora. "Criar ponto" envia sem recarregar se houver erro.
+    var formNovo = document.getElementById('form-novo-ponto');
+    var RASCUNHO_KEY = 'mapaEstudos.rascunhoPonto';
+    var rascunhoStatus = document.getElementById('rascunho-status');
+    var CAMPOS_RASCUNHO = ['tipo', 'grupo_economico', 'nome', 'plano_id', 'cortesia_ate', 'country_code', 'lat', 'lon'];
+    var tocados = {};
+    function campoNovo(nome) { return formNovo.querySelector('[name="' + nome + '"]'); }
+    function guardarRascunho() {
+        var dados = {};
+        CAMPOS_RASCUNHO.forEach(function (n) { var c = campoNovo(n); if (c) dados[n] = c.value; });
+        try { localStorage.setItem(RASCUNHO_KEY, JSON.stringify(dados)); } catch (e) {}
+        if ((dados.nome || dados.lat || dados.lon) && rascunhoStatus) rascunhoStatus.textContent = '✓ Campos guardados -- confira e toque em Criar ponto.';
+    }
+    function limparRascunho() { try { localStorage.removeItem(RASCUNHO_KEY); } catch (e) {} }
+    function mostrarErros(erros, todos) {
+        ['nome', 'raio_km', 'lat', 'lon'].forEach(function (n) {
+            if (!todos && !tocados[n]) return;
+            var c = campoNovo(n), aviso = formNovo.querySelector('[data-erro="' + n + '"]');
+            var msg = erros[n] || '';
+            if (c) c.classList.toggle('is-invalid', !!msg);
+            if (aviso) { aviso.textContent = msg; aviso.style.display = msg ? 'block' : ''; }
+        });
+    }
+    function conferirNovo(todos) {
+        return fetch('{{ url_for("conferir_novo_ponto") }}', { method: 'POST', body: new FormData(formNovo) })
+            .then(function (r) { return r.json(); })
+            .then(function (d) { mostrarErros(d.erros || {}, todos); return d.erros || {}; })
+            .catch(function () { return {}; });
+    }
+    function numeroCampo(c) { var v = parseFloat((c.value || '').replace(',', '.')); return isNaN(v) ? null : v; }
+    try {
+        var salvo = JSON.parse(localStorage.getItem(RASCUNHO_KEY) || 'null');
+        if (salvo) {
+            CAMPOS_RASCUNHO.forEach(function (n) { var c = campoNovo(n); if (c && salvo[n] != null && salvo[n] !== '') c.value = salvo[n]; });
+            if (tipoSelect) tipoSelect.dispatchEvent(new Event('change'));
+            var latS = numeroCampo(latInput), lonS = numeroCampo(lonInput);
+            if (latS !== null && lonS !== null && Math.abs(latS) <= 90 && Math.abs(lonS) <= 180) {
+                atualizarPreview(L.latLng(latS, lonS));
+            }
+            if (salvo.nome || salvo.lat) rascunhoStatus.textContent = '✓ Campos guardados -- confira e toque em Criar ponto.';
+        }
+    } catch (e) {}
+    formNovo.addEventListener('input', guardarRascunho);
+    formNovo.addEventListener('change', guardarRascunho);
+    formNovo.addEventListener('focusout', function (e) {
+        var n = e.target && e.target.name;
+        if (['nome', 'raio_km', 'lat', 'lon'].indexOf(n) < 0) return;
+        tocados[n] = true;
+        if ((n === 'lat' || n === 'lon') && !medicao.modo) {
+            var la = numeroCampo(latInput), lo = numeroCampo(lonInput);
+            if (la !== null && lo !== null && Math.abs(la) <= 90 && Math.abs(lo) <= 180) {
+                var ll = L.latLng(la, lo);
+                if (!novoMarker || !novoMarker.getLatLng().equals(ll)) { atualizarPreview(ll); detectarPaisPreview(ll); }
+            }
+        }
+        conferirNovo(false);
+    });
+    // Pino marcado/arrastado no mapa preenche lat/lon: guarda e tira o aviso.
+    map.on('click', function () { if (medicao.modo) return; setTimeout(function () { guardarRascunho(); tocados.lat = tocados.lon = true; conferirNovo(false); }, 0); });
+    document.getElementById('limpar-ponto-btn').addEventListener('click', guardarRascunho);
+    formNovo.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var botao = formNovo.querySelector('button[type=submit]');
+        botao.disabled = true;
+        fetch(formNovo.action, { method: 'POST', body: new FormData(formNovo), headers: { 'X-Autosave': '1' } })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+                if (d.ok) {
+                    limparRascunho();
+                    window.location.href = d.url;
+                    window.location.reload();
+                    return;
+                }
+                mostrarErros(d.erros || {}, true);
+                botao.disabled = false;
+                var primeiro = formNovo.querySelector('.is-invalid');
+                if (primeiro) primeiro.focus();
+            })
+            .catch(function () { botao.disabled = false; formNovo.submit(); });
     });
 
 

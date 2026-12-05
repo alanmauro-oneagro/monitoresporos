@@ -4093,30 +4093,70 @@ def _ponto_estudo_do_form(site_name):
     return ponto
 
 
+def _numero_do_form(texto):
+    """Numero digitado com virgula ou ponto ("-12,5" = -12.5); None se invalido."""
+    try:
+        return float((texto or "").strip().replace(",", "."))
+    except ValueError:
+        return None
+
+
+def _erros_novo_ponto(form):
+    """Campo -> mensagem do que esta' errado no "Adicionar Ponto" (vazio = tudo certo)."""
+    erros = {}
+    nome = (form.get("nome") or "").strip()
+    tipo = form.get("tipo", "doenca")
+    if not nome:
+        erros["nome"] = "Digite o nome da fazenda."
+    elif tipo != "estudo" and any(vf["nome"].lower() == nome.lower() for vf in models.get_all_virtual_farms()):
+        erros["nome"] = f"Já existe um ponto chamado '{nome}' -- escolha outro nome."
+    raio = _numero_do_form(form.get("raio_km"))
+    if raio is None or raio <= 0:
+        erros["raio_km"] = "O raio precisa ser um número maior que zero."
+    lat, lon = _numero_do_form(form.get("lat")), _numero_do_form(form.get("lon"))
+    if lat is None or not -90 <= lat <= 90:
+        erros["lat"] = "Latitude inválida: número entre -90 e 90 (toque no mapa ou digite, ex.: -12,5432)."
+    if lon is None or not -180 <= lon <= 180:
+        erros["lon"] = "Longitude inválida: número entre -180 e 180 (toque no mapa ou digite, ex.: -55,7211)."
+    return erros
+
+
+@app.route("/mapa-interpolado/adicionar/conferir", methods=["POST"])
+@aba_required("mapa_interpolado")
+def conferir_novo_ponto():
+    """Confere o "Adicionar Ponto" ao sair de cada campo (pedido do Alan, 05/12/2026)."""
+    return {"erros": _erros_novo_ponto(request.form)}
+
+
 @app.route("/mapa-interpolado/adicionar", methods=["POST"])
 @aba_required("mapa_interpolado")
 def adicionar_ponto_virtual():
+    por_fetch = request.headers.get("X-Autosave") == "1"
+    erros = _erros_novo_ponto(request.form)
+    if erros:
+        if por_fetch:
+            return {"ok": False, "erros": erros, "message": next(iter(erros.values()))}
+        flash(next(iter(erros.values())), "error")
+        return redirect(url_for("mapa_interpolado"))
     nome = request.form.get("nome", "").strip()
-    try:
-        lat = float(request.form.get("lat", ""))
-        lon = float(request.form.get("lon", ""))
-        raio_km = float(request.form.get("raio_km", ""))
-    except ValueError:
-        flash("Preencha nome, coordenadas e raio (números válidos) para adicionar um ponto estimado.", "error")
-        return redirect(url_for("mapa_interpolado"))
-    if not nome or raio_km <= 0:
-        flash("Nome obrigatório e o raio precisa ser maior que zero.", "error")
-        return redirect(url_for("mapa_interpolado"))
+    lat, lon = _numero_do_form(request.form.get("lat")), _numero_do_form(request.form.get("lon"))
+    raio_km = _numero_do_form(request.form.get("raio_km"))
     country_code = request.form.get("country_code", "BR")
     if country_code not in countries.COUNTRIES:
         country_code = countries.DEFAULT_COUNTRY
     grupo = (request.form.get("grupo_economico") or "").strip()[:40] or None
     tipo = request.form.get("tipo", "doenca")
+
+    def _feito(mensagem):
+        flash(mensagem, "success")
+        if por_fetch:
+            return {"ok": True, "message": mensagem, "url": url_for("mapa_interpolado") + "#pontos-criados"}
+        return redirect(url_for("mapa_interpolado") + "#pontos-criados")
+
     if tipo == "estudo":
         models.criar_ponto_estudo(nome, lat, lon, raio_km, country_code, criado_por=current_user.username,
                                   grupo_economico=grupo)
-        flash(f"Estudo de viabilidade '{nome}' criado.", "success")
-        return redirect(url_for("mapa_interpolado") + "#pontos-criados")
+        return _feito(f"Estudo de viabilidade '{nome}' criado.")
     if tipo not in ("doenca", "clima"):
         tipo = "doenca"
     try:
@@ -4124,14 +4164,16 @@ def adicionar_ponto_virtual():
             nome, lat, lon, raio_km, criado_por=current_user.username, country_code=country_code, tipo=tipo
         )
     except sqlite3.IntegrityError:
-        flash(f"Já existe um ponto estimado chamado '{nome}' -- escolha outro nome.", "error")
+        mensagem = f"Já existe um ponto estimado chamado '{nome}' -- escolha outro nome."
+        if por_fetch:
+            return {"ok": False, "erros": {"nome": mensagem}, "message": mensagem}
+        flash(mensagem, "error")
         return redirect(url_for("mapa_interpolado"))
     if grupo:
         models.salvar_grupo_fazenda_dados(novo_site, grupo)
     if current_user.is_master:
         _gravar_plano_do_form(novo_site, request.form)
-    flash(f"Ponto estimado '{nome}' criado -- defina quem pode ve-lo na aba Usuarios.", "success")
-    return redirect(url_for("mapa_interpolado"))
+    return _feito(f"Ponto estimado '{nome}' criado -- defina quem pode vê-lo na aba Usuários.")
 
 
 def _gravar_plano_do_form(site_name, form):
