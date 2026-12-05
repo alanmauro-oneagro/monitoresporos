@@ -200,3 +200,31 @@ class SafrasPeloCadastroTest(unittest.TestCase):
         site = models.get_cliente_pontos(uid)[0]["site_name"]
         fc = models.get_all_farm_culturas()
         self.assertEqual([fc.get((site, sf), {}).get("cultura") for sf, _ in models.SAFRAS], ["Soja", "Milho", None])
+
+
+class PontoForaDaCoberturaTest(unittest.TestCase):
+    """Ponto de doenca sem estacao no raio: pino cinza claro, "Fora da area de
+    cobertura de uma estacao ativa" e as 3 estacoes mais proximas em km/m
+    (pedido do Alan, 05/12/2026)."""
+
+    def test_fora_da_cobertura(self):
+        import json
+        webapp.app.config["TESTING"] = True
+        site = _virtual("Zzz Fora Cobertura", -2.0, -61.0)
+        if not models.get_user_by_username("Zzz Teste Master Fora"):
+            models.create_user("Zzz Teste Master Fora", "x", is_master=True)
+        c = webapp.app.test_client()
+        with c.session_transaction() as s:
+            s["_user_id"] = str(models.get_user_by_username("Zzz Teste Master Fora")["id"])
+            s["_fresh"] = True
+        with mock.patch.object(webapp, "_nivel_dados_site", return_value="ok"):
+            html = c.get("/mapa-interpolado").get_data(as_text=True)
+        dados = {d["site"]: d for d in json.loads(html.split("var sites = ", 1)[1].split(";\n", 1)[0])}
+        self.assertTrue(dados[site]["fora_cobertura"])
+        proximas = dados[site]["estacoes_proximas"]
+        self.assertEqual(len(proximas), 3)
+        self.assertEqual([p["km"] for p in proximas], sorted(p["km"] for p in proximas))
+        self.assertLess(abs(proximas[0]["m"] - proximas[0]["km"] * 1000), 50)
+        self.assertIn("Fora da área de cobertura de uma estação ativa", html)
+        self.assertIn(f"{proximas[0]['km_txt']} km ({proximas[0]['m_txt']} m)", html)
+        self.assertIn("PIN_COR_FORA", html)

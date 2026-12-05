@@ -253,8 +253,19 @@
         </form>
     </div>
 
-    {% if ponto.tipo == 'doenca' and not ponto.estacoes_usadas %}
-    <div class="alert alert-secondary small mb-2">Nenhuma fazenda real dentro do raio de {{ ponto.raio_km|int }} km -- sem estacao pra interpolar, esse ponto nao gera estimativa (nao aparece em nenhuma outra tela ate ter uma fazenda real por perto ou o raio aumentar).</div>
+    {% if ponto.fora_cobertura %}
+    <div class="alert alert-secondary small mb-2">
+        <div class="fw-semibold">⚪ Fora da área de cobertura de uma estação ativa</div>
+        <div>Nenhuma estação dentro do raio de {{ ponto.raio_km|int }} km -- este ponto não gera estimativa.</div>
+        {% if ponto.estacoes_proximas %}
+        <div class="mt-1">Estações mais próximas:</div>
+        <ul class="mb-0 ps-3">
+            {% for e in ponto.estacoes_proximas %}
+            <li><b>{{ e.nome }}</b>: {{ e.km_txt }} km ({{ e.m_txt }} m)</li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+    </div>
     {% endif %}
 </div>
 {% endmacro %}
@@ -292,6 +303,9 @@
     var PIN_COR_PLANO = '#b2f2bb';
     // Lilas claro -- Estudo de viabilidade (so' nesta tela, pedido do Alan, 12/11/2026).
     var PIN_COR_ESTUDO = '#e5dbff';
+    // Cinza claro -- ponto fora da area de cobertura de uma estacao ativa
+    // (pedido do Alan, 05/12/2026).
+    var PIN_COR_FORA = '#dee2e6';
     // Mesmo padrao do Mapa normal (mapa.html): fazenda/ponto sem leitura
     // nova ha mais de 15 dias (site.inativo, ver
     // app._nivel_dados_defasados/DADOS_BLOQUEIO_DIAS) usa pino reduzido a
@@ -345,7 +359,15 @@
         var tipo = site.tipo === 'estudo' ? '📐 Estudo de viabilidade · raio ' + Math.round(site.raio_km) + ' km'
             : (site.tipo === 'clima' ? '☁️ Só clima' : '');
         return '<div class="mapa-tooltip"><div class="mapa-tt-title">' + escapeHtml(site.nome_exibicao) + '</div>' +
-            (tipo ? '<div class="mapa-tt-data">' + tipo + '</div>' : '') + '</div>';
+            (tipo ? '<div class="mapa-tt-data">' + tipo + '</div>' : '') + textoForaCobertura(site) + '</div>';
+    }
+    function textoForaCobertura(site) {
+        if (!site.fora_cobertura) return '';
+        var linhas = (site.estacoes_proximas || []).map(function (e) {
+            return '<div>' + escapeHtml(e.nome) + ': ' + e.km_txt + ' km (' + e.m_txt + ' m)</div>';
+        }).join('');
+        return '<div class="mapa-tt-data">⚪ Fora da área de cobertura de uma estação ativa</div>' +
+            (linhas ? '<div class="mapa-tt-data">Estações mais próximas:' + linhas + '</div>' : '');
     }
 
     var map = L.map('farm-map', { zoomSnap: 0.25 });
@@ -497,7 +519,7 @@
                 }).addTo(map);
             }
         } else {
-            var cor = site.de_plano ? PIN_COR_PLANO : (site.virtual ? PIN_COR_VIRTUAL : PIN_COR_NORMAL);
+            var cor = site.fora_cobertura ? PIN_COR_FORA : (site.de_plano ? PIN_COR_PLANO : (site.virtual ? PIN_COR_VIRTUAL : PIN_COR_NORMAL));
             icone = buildPinIcon(cor, site.inativo ? PIN_ESCALA_INATIVO : 1);
         }
         var marcador = L.marker([site.lat, site.lon], { icon: icone })
