@@ -4705,7 +4705,10 @@ def fazendas():
 
             aplicacoes_linhas = list(aplicacoes_existente.get(safra, []))
             for linha in aplicacoes_linhas:
-                linha["data_aplicacao"] = models.parse_data_flexivel(linha["data_aplicacao"]) or ""
+                # Texto livre (pedido do Alan, 05/12/2026): "25DAP" fica como foi digitado; data vira dd/mm/aaaa.
+                iso = models.parse_data_flexivel(linha["data_aplicacao"])
+                if iso:
+                    linha["data_aplicacao"] = f"{iso[8:10]}/{iso[5:7]}/{iso[0:4]}"
             aplicacoes_min = max(1, len(aplicacoes_linhas) + 1)
             while len(aplicacoes_linhas) < aplicacoes_min:
                 aplicacoes_linhas.append({"data_aplicacao": "", "talhao": "", "fungicidas_quimicos": "", "fungicidas_biologicos": ""})
