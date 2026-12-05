@@ -106,10 +106,10 @@
                                     <tbody>
                                         {% for cx in secao.caixas %}
                                         <tr>
-                                            <td data-label="Data aplicação"><input type="text" name="cx_data_{{ secao.momento }}" class="form-control form-control-sm" value="{{ cx.data }}" placeholder="17/11/2026 ou 25DAP"></td>
+                                            <td data-label="Data aplicação"><input type="text" name="cx_data_{{ secao.momento }}" class="form-control form-control-sm" value="{{ cx.data }}"></td>
                                             <td data-label="Talhão"><input type="text" name="cx_talhao_{{ secao.momento }}" class="form-control form-control-sm" value="{{ cx.talhao }}"></td>
-                                            <td data-label="Fungicidas químicos" class="campo-largo"><input type="text" name="cx_quimicos_{{ secao.momento }}" list="catalogo-nomes-quimico" class="form-control form-control-sm" value="{{ cx.quimicos }}"></td>
-                                            <td data-label="Fungicidas biológicos" class="campo-largo"><input type="text" name="cx_biologicos_{{ secao.momento }}" list="catalogo-nomes-biologico" class="form-control form-control-sm" value="{{ cx.biologicos }}"></td>
+                                            <td data-label="Fungicidas químicos" class="campo-largo"><textarea name="cx_quimicos_{{ secao.momento }}" rows="1" class="form-control form-control-sm auto-grow-textarea">{{ cx.quimicos }}</textarea></td>
+                                            <td data-label="Fungicidas biológicos" class="campo-largo"><textarea name="cx_biologicos_{{ secao.momento }}" rows="1" class="form-control form-control-sm auto-grow-textarea">{{ cx.biologicos }}</textarea></td>
                                         </tr>
                                         {% endfor %}
                                     </tbody>
@@ -179,10 +179,10 @@
                                 <tbody>
                                     {% for linha in safra_group.aplicacoes %}
                                     <tr>
-                                        <td data-label="Data aplicação"><input type="text" name="data_aplicacao" class="form-control form-control-sm" value="{{ linha.data_aplicacao }}" placeholder="17/11/2026 ou 25DAP"></td>
+                                        <td data-label="Data aplicação"><input type="text" name="data_aplicacao" class="form-control form-control-sm" value="{{ linha.data_aplicacao }}"></td>
                                         <td data-label="Talhão"><input type="text" name="talhao" class="form-control form-control-sm" value="{{ linha.talhao }}"></td>
-                                        <td data-label="Fungicidas químicos" class="campo-largo"><input type="text" name="fungicidas_quimicos" list="catalogo-nomes-quimico" class="form-control form-control-sm" value="{{ linha.fungicidas_quimicos }}"></td>
-                                        <td data-label="Fungicidas biológicos" class="campo-largo"><input type="text" name="fungicidas_biologicos" list="catalogo-nomes-biologico" class="form-control form-control-sm" value="{{ linha.fungicidas_biologicos }}"></td>
+                                        <td data-label="Fungicidas químicos" class="campo-largo"><textarea name="fungicidas_quimicos" rows="1" class="form-control form-control-sm auto-grow-textarea">{{ linha.fungicidas_quimicos }}</textarea></td>
+                                        <td data-label="Fungicidas biológicos" class="campo-largo"><textarea name="fungicidas_biologicos" rows="1" class="form-control form-control-sm auto-grow-textarea">{{ linha.fungicidas_biologicos }}</textarea></td>
                                     </tr>
                                     {% endfor %}
                                 </tbody>
@@ -244,6 +244,21 @@ document.querySelectorAll('.secao-toggle').forEach(function (btn) {
         btn.querySelector('.toggle-icon').textContent = aberto ? '▶' : '▼';
     });
 });
+// Fungicidas em varias linhas: Enter abre outra linha na caixa (pedido do Alan, 05/12/2026).
+function crescerCaixa(t) {
+    t.style.height = 'auto';
+    if (t.scrollHeight) t.style.height = (t.scrollHeight + 2) + 'px';
+}
+document.addEventListener('input', function (e) {
+    if (e.target.classList && e.target.classList.contains('auto-grow-textarea')) crescerCaixa(e.target);
+});
+document.querySelectorAll('.secao-toggle, .farm-toggle').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+        var body = document.getElementById(btn.dataset.target);
+        if (body) body.querySelectorAll('textarea.auto-grow-textarea').forEach(crescerCaixa);
+    });
+});
+document.querySelectorAll('textarea.auto-grow-textarea').forEach(crescerCaixa);
 document.querySelectorAll('table.produtos-table tbody').forEach(function (tbody) {
     tbody.addEventListener('input', function (e) {
         var row = e.target.closest('tr');
@@ -251,10 +266,11 @@ document.querySelectorAll('table.produtos-table tbody').forEach(function (tbody)
         row.dataset.grown = '1';
         var clone = row.cloneNode(true);
         delete clone.dataset.grown;
-        clone.querySelectorAll('input').forEach(function (inp) {
+        clone.querySelectorAll('input, textarea').forEach(function (inp) {
             inp.value = '';
         });
         tbody.appendChild(clone);
+        clone.querySelectorAll('textarea.auto-grow-textarea').forEach(crescerCaixa);
     });
 });
 

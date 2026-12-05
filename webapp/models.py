@@ -2177,6 +2177,10 @@ def _catalogar_produto(conn, tipo, nome, ingrediente_ativo):
     JA ABERTA da funcao chamadora (nao abre/fecha/commita sozinha).
     Ignora silenciosamente se `nome` vier vazio -- nao ha nada pra
     catalogar."""
+    if "\n" in (nome or ""):
+        for parte in (nome or "").splitlines():
+            _catalogar_produto(conn, tipo, parte, ingrediente_ativo)
+        return
     nome = (nome or "").strip()
     if not nome:
         return
@@ -2235,9 +2239,15 @@ def get_all_catalogo_variedades():
     return [r["nome"] for r in rows]
 
 
-def get_all_farm_produtos():
+def em_uma_linha(texto):
+    """Fungicidas digitados em varias linhas na caixa de Manejos (pedido do Alan, 05/12/2026) viram "A, B" fora dela."""
+    return ", ".join(p.strip() for p in (texto or "").splitlines() if p.strip())
+
+
+def get_all_farm_produtos(em_linha=True):
     """chave: site_name -> {(safra, momento, tipo): [{"data_anotacao", "nome", "ingrediente_ativo"}, ...]}
-    (na ordem em que foram salvos -- usado pela aba Fazendas e Recomendacoes)."""
+    (na ordem em que foram salvos -- usado pela aba Fazendas e Recomendacoes). `em_linha=False` (so' Manejos) mantem
+    as quebras de linha do nome."""
     conn = get_db()
     rows = conn.execute(
         "SELECT id, site_name, safra, momento, tipo, data_anotacao, nome, ingrediente_ativo, talhao, caixa "
@@ -2249,7 +2259,7 @@ def get_all_farm_produtos():
         bucket = result.setdefault(r["site_name"], {})
         bucket.setdefault((r["safra"], r["momento"], r["tipo"]), []).append({
             "data_anotacao": r["data_anotacao"] or "",
-            "nome": r["nome"] or "",
+            "nome": em_uma_linha(r["nome"]) if em_linha else (r["nome"] or ""),
             "ingrediente_ativo": r["ingrediente_ativo"] or "",
             "talhao": r["talhao"] or "",
             "caixa": r["caixa"], "id": r["id"],
@@ -2384,9 +2394,10 @@ def set_farm_plantio(site_name, safra, linhas):
     conn.close()
 
 
-def get_all_farm_aplicacoes():
+def get_all_farm_aplicacoes(em_linha=True):
     """chave: site_name -> {safra: [{"data_aplicacao", "talhao",
-    "fungicidas_quimicos", "fungicidas_biologicos"}, ...]}"""
+    "fungicidas_quimicos", "fungicidas_biologicos"}, ...]} (`em_linha=False`, so' Manejos: fungicidas com as quebras
+    de linha)."""
     conn = get_db()
     rows = conn.execute(
         "SELECT site_name, safra, data_aplicacao, talhao, fungicidas_quimicos, fungicidas_biologicos "
@@ -2399,8 +2410,8 @@ def get_all_farm_aplicacoes():
         bucket.setdefault(r["safra"], []).append({
             "data_aplicacao": r["data_aplicacao"] or "",
             "talhao": r["talhao"] or "",
-            "fungicidas_quimicos": r["fungicidas_quimicos"] or "",
-            "fungicidas_biologicos": r["fungicidas_biologicos"] or "",
+            "fungicidas_quimicos": em_uma_linha(r["fungicidas_quimicos"]) if em_linha else (r["fungicidas_quimicos"] or ""),
+            "fungicidas_biologicos": em_uma_linha(r["fungicidas_biologicos"]) if em_linha else (r["fungicidas_biologicos"] or ""),
         })
     return result
 

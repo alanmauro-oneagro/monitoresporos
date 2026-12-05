@@ -4649,9 +4649,9 @@ def fazendas():
                 catalogo_produtos=catalogo_produtos, catalogo_variedades=catalogo_variedades,
             )
 
-    produtos_by_site = models.get_all_farm_produtos()
+    produtos_by_site = models.get_all_farm_produtos(em_linha=False)
     plantio_by_site = models.get_all_farm_plantio()
-    aplicacoes_by_site = models.get_all_farm_aplicacoes()
+    aplicacoes_by_site = models.get_all_farm_aplicacoes(em_linha=False)
     espacamento_by_site = models.get_all_farm_espacamento_plantio()
     coords = _coords_all()
     overrides = models.get_all_weather_station_overrides()

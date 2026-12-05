@@ -1498,6 +1498,30 @@ class ProdutosFolhaPorDataTest(unittest.TestCase):
         finally:
             models.set_farm_aplicacoes(site, "1", [])
 
+    def test_fungicidas_em_varias_linhas(self):
+        """Caixa de fungicida aceita varias linhas (Enter) e a data nao vem pre-preenchida (pedido do Alan, 05/12/2026)."""
+        import app as app_mod
+        import models
+        with open(os.path.join(os.path.dirname(app_mod.__file__), "templates", "fazendas.html"), encoding="utf-8") as f:
+            html = f.read()
+        self.assertNotIn("17/11/2026 ou 25DAP", html)
+        for nome in ("fungicidas_quimicos", "fungicidas_biologicos", "cx_quimicos_", "cx_biologicos_"):
+            self.assertIn('<textarea name="' + nome, html)
+        site = "Zzz Teste Fungicidas Linhas"
+        try:
+            models.set_farm_aplicacoes(site, "1", [("25DAP", "", "Fox\nCypress", "Bio A\n\nBio B")])
+            cru = models.get_all_farm_aplicacoes(em_linha=False)[site]["1"][0]
+            self.assertEqual(cru["fungicidas_quimicos"], "Fox\nCypress")
+            linha = models.get_all_farm_aplicacoes()[site]["1"][0]
+            self.assertEqual(linha["fungicidas_quimicos"], "Fox, Cypress")
+            self.assertEqual(linha["fungicidas_biologicos"], "Bio A, Bio B")
+            models.set_farm_produtos_caixas(site, "1", "folha", [("25DAP", "", "Fox\nCypress", "")])
+            nomes = [p["nome"] for p in models.get_all_farm_produtos()[site][("1", "folha", "quimico")]]
+            self.assertEqual(nomes, ["Fox, Cypress"])
+        finally:
+            models.set_farm_aplicacoes(site, "1", [])
+            models.set_farm_produtos_caixas(site, "1", "folha", [])
+
     def test_texto_e_pdf(self):
         import app as app_mod
         import export_pdf
