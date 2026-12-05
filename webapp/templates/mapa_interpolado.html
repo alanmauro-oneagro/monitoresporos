@@ -261,12 +261,11 @@
     {% if ponto.fora_cobertura %}
     <div class="alert alert-secondary small mb-2">
         <div class="fw-semibold">⚪ Fora da área de cobertura de uma estação ativa</div>
-        <div>Nenhuma estação dentro do raio de {{ ponto.raio_km|int }} km -- este ponto não gera estimativa.</div>
         {% if ponto.estacoes_proximas %}
         <div class="mt-1">Estações mais próximas:</div>
         <ul class="mb-0 ps-3">
             {% for e in ponto.estacoes_proximas %}
-            <li><b>{{ e.nome }}</b>: {{ e.km_txt }} km ({{ e.m_txt }} m)</li>
+            <li><b>{{ e.nome }}</b>: {{ e.km_txt }} km</li>
             {% endfor %}
         </ul>
         {% endif %}
@@ -369,7 +368,7 @@
     function textoForaCobertura(site) {
         if (!site.fora_cobertura) return '';
         var linhas = (site.estacoes_proximas || []).map(function (e) {
-            return '<div>' + escapeHtml(e.nome) + ': ' + e.km_txt + ' km (' + e.m_txt + ' m)</div>';
+            return '<div>' + escapeHtml(e.nome) + ': ' + e.km_txt + ' km</div>';
         }).join('');
         return '<div class="mapa-tt-data">⚪ Fora da área de cobertura de uma estação ativa</div>' +
             (linhas ? '<div class="mapa-tt-data">Estações mais próximas:' + linhas + '</div>' : '');
