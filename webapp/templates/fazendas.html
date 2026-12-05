@@ -7,6 +7,7 @@
    caber mais fazendas na tela sem precisar rolar tanto. O conteudo de
    dentro (quando expandida) nao e' afetado. */
 .farm-toggle { font-size: 1rem; }
+.btn.secao-toggle { text-align: left; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: min(1rem, 3.6vw); }
 .sugestoes-linha { position: absolute; z-index: 1080; max-height: 14rem; overflow-y: auto; background: #fff; }
 
 [data-site].card { margin-bottom: 0.5rem !important; }
@@ -94,7 +95,7 @@
                     {# TS/Sulco/Folha recolhidos, em boxes iguais a Aplicacoes (pedido do Alan, 12/11/2026). #}
                     <div class="secao-produtos mb-2" data-autosave-group>
                         <button type="button" class="btn btn-link text-decoration-none p-0 fw-bold secao-toggle" data-target="secao-{{ farm_idx }}-{{ safra_group.safra }}-{{ secao.momento }}">
-                            <span class="toggle-icon">▶</span> {{ secao.titulo }}{% if secao.preenchidas %} <span class="badge bg-light text-dark border fw-normal">{{ secao.preenchidas }}</span>{% endif %}
+                            <span class="toggle-icon">▶</span> {{ secao.titulo }}
                         </button>
                         <span class="autosave-status small"></span>
                         <div class="d-none mt-2" id="secao-{{ farm_idx }}-{{ safra_group.safra }}-{{ secao.momento }}">
@@ -122,9 +123,8 @@
 
                 <div class="mt-3 pt-3 border-top">
                     {# Plantio, Aplicacoes e Anotacoes tambem recolhidos (pedido do Alan, 13/11/2026). #}
-                    {% set n_plantio = safra_group.plantio | length - 1 %}
                     <button type="button" class="btn btn-link text-decoration-none p-0 fw-bold secao-toggle" data-target="sec-plantio-{{ farm_idx }}-{{ safra_group.safra }}">
-                        <span class="toggle-icon">▶</span> Dados de Plantio{% if n_plantio %} <span class="badge bg-light text-dark border fw-normal">{{ n_plantio }}</span>{% endif %}
+                        <span class="toggle-icon">▶</span> Dados de Plantio
                     </button>
                     <div class="d-none mt-2 mb-2" id="sec-plantio-{{ farm_idx }}-{{ safra_group.safra }}">
                     <div class="d-flex align-items-center flex-wrap gap-2 mb-2">
@@ -161,10 +161,9 @@
                         <span class="autosave-status small ms-2"></span>
                     </form>
                     </div>
-                    {% set n_aplic = safra_group.aplicacoes | length - 1 %}
                     <div class="mt-2">
                     <button type="button" class="btn btn-link text-decoration-none p-0 fw-bold secao-toggle" data-target="sec-aplic-{{ farm_idx }}-{{ safra_group.safra }}">
-                        <span class="toggle-icon">▶</span> Dados de Aplicações{% if n_aplic %} <span class="badge bg-light text-dark border fw-normal">{{ n_aplic }}</span>{% endif %}
+                        <span class="toggle-icon">▶</span> Dados de Aplicações
                     </button>
                     </div>
                     <div class="d-none mt-2" id="sec-aplic-{{ farm_idx }}-{{ safra_group.safra }}">
@@ -197,9 +196,8 @@
             {% endfor %}
 
             <div class="mt-3 pt-3 border-top">
-                {% set n_notas = site_group.anotacoes | selectattr('nota') | list | length %}
                 <button type="button" class="btn btn-link text-decoration-none p-0 fw-bold secao-toggle" data-target="sec-notas-{{ farm_idx }}">
-                        <span class="toggle-icon">▶</span> Sugestão OneAgro por doença{% if n_notas %} <span class="badge bg-light text-dark border fw-normal">{{ n_notas }}</span>{% endif %}
+                        <span class="toggle-icon">▶</span> Sugestão OneAgro por doença
                     </button>
                 <div class="d-none mt-2" id="sec-notas-{{ farm_idx }}">
                 {% if site_group.anotacoes %}
