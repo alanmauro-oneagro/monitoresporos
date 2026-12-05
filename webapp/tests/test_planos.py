@@ -1507,6 +1507,9 @@ class ProdutosFolhaPorDataTest(unittest.TestCase):
         self.assertNotIn("17/11/2026 ou 25DAP", html)
         for nome in ("fungicidas_quimicos", "fungicidas_biologicos", "cx_quimicos_", "cx_biologicos_"):
             self.assertIn('<textarea name="' + nome, html)
+        self.assertEqual(html.count('data-sugestoes="quimico"'), 2)
+        self.assertEqual(html.count('data-sugestoes="biologico"'), 2)
+        self.assertIn("sugestoes-linha", html)
         site = "Zzz Teste Fungicidas Linhas"
         try:
             models.set_farm_aplicacoes(site, "1", [("25DAP", "", "Fox\nCypress", "Bio A\n\nBio B")])
