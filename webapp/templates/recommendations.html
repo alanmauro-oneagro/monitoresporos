@@ -360,7 +360,7 @@
 
         {% if site_group.produtos_folha.quimico or site_group.produtos_folha.biologico %}
         <div class="mt-3 pt-3 border-top">
-            <label class="form-label small fw-bold d-block mb-1">Folha (aplicação foliar) <a href="{{ url_for('fazendas') }}" class="fw-normal text-muted small">(editar em Manejos)</a></label>
+            <label class="form-label small fw-bold d-block mb-1">Programação de Fungicidas/BioFungicidas <a href="{{ url_for('fazendas') }}" class="fw-normal text-muted small">(editar em Manejos)</a></label>
             <div class="small">
                 {% for grupo in site_group.produtos_folha_por_data %}
                 <div class="produtos-aplicacao{% if not loop.first %} mt-2{% endif %}">

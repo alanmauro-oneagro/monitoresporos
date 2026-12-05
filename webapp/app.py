@@ -4659,7 +4659,7 @@ def fazendas():
     grades = [
         ("ts", "TS (Tratamento de Sementes)"),
         ("sulco", "Sulco (aplicação no sulco de plantio)"),
-        ("folha", "Folha (aplicação foliar)"),
+        ("folha", "Programação de Fungicidas/BioFungicidas"),
     ]
     culturas_by_site = models.get_all_farm_culturas()
     doenca_culturas = models.get_doenca_culturas()
