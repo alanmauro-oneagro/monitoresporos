@@ -317,7 +317,7 @@ class TelasPorNivelTest(unittest.TestCase):
             c = self._cliente("master")
             html = c.get("/fazendas").get_data(as_text=True)
             self.assertIn('class="btn btn-link text-decoration-none p-0 fw-bold secao-toggle"', html)
-            self.assertIn('value="Zzz Prod (Zzz IA)"', html)
+            self.assertIn('>Zzz Prod (Zzz IA)</textarea>', html)
             self.assertIn('type="text" name="cx_data_ts" class="form-control form-control-sm" value="antes do plantio"', html)
             self.assertNotIn("Nome do produto", html)
             for titulo in ("Dados de Plantio", "Dados de Aplicações", "Sugestão OneAgro por doença"):  # recolhidos (13/11/2026)
@@ -331,7 +331,7 @@ class TelasPorNivelTest(unittest.TestCase):
             self.assertEqual((q[0]["nome"], q[0]["ingrediente_ativo"], q[0]["talhao"], q[0]["caixa"]), ("Zzz Prod", "Zzz IA", "T1", 0))
             self.assertEqual((b[0]["nome"], b[0]["caixa"], b[0]["data_anotacao"]), ("Zzz Bio", 0, "2026-11-10"))
             html = c.get("/fazendas").get_data(as_text=True)
-            self.assertIn('value="Zzz Bio"', html)
+            self.assertIn('>Zzz Bio</textarea>', html)
         finally:
             models.delete_virtual_farm(site)
 
