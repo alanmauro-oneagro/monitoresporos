@@ -1482,6 +1482,22 @@ class ProdutosFolhaPorDataTest(unittest.TestCase):
         self.assertIn('<input type="text" name="cx_data_', html)
         self.assertNotIn("inp.type = 'date'", html)
 
+    def test_data_digitavel_nos_dados_de_aplicacoes(self):
+        """Data aplicacao de "Dados de Aplicacoes" aceita DAP (pedido do Alan, 05/12/2026)."""
+        import app as app_mod
+        import models
+        with open(os.path.join(os.path.dirname(app_mod.__file__), "templates", "fazendas.html"), encoding="utf-8") as f:
+            html = f.read()
+        self.assertIn('<input type="text" name="data_aplicacao"', html)
+        self.assertNotIn('type="date" name="data_aplicacao"', html)
+        site = "Zzz Teste Aplicacao DAP"
+        try:
+            models.set_farm_aplicacoes(site, "1", [("25DAP", "T1", "Fox", ""), ("2026-11-17", "", "Cypress", "")])
+            datas = [l["data_aplicacao"] for l in models.get_all_farm_aplicacoes()[site]["1"]]
+            self.assertEqual(datas, ["25DAP", "2026-11-17"])
+        finally:
+            models.set_farm_aplicacoes(site, "1", [])
+
     def test_texto_e_pdf(self):
         import app as app_mod
         import export_pdf
