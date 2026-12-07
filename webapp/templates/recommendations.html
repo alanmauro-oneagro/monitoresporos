@@ -490,7 +490,7 @@ function carregarGraficosEsporos(box) {
                 var s = serieDaFazenda(d);
                 var bloco = document.createElement('div');
                 bloco.className = 'mb-3';
-                bloco.innerHTML = '<div class="fw-bold text-dark mb-1">' + d.doenca_pt + '</div><div style="position: relative; height: ' + (estreita ? 180 : 220) + 'px;"><canvas></canvas></div>';
+                bloco.innerHTML = '<div class="fw-bold text-dark mb-1">' + d.doenca_pt + '</div><div style="position: relative; height: ' + (estreita ? 90 : 220) + 'px;"><canvas></canvas></div>';
                 lista.appendChild(bloco);
                 var excedido = (s.esporos_excedido || []).slice(0, nPassado);
                 new Chart(bloco.querySelector('canvas').getContext('2d'), {

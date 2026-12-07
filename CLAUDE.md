@@ -880,6 +880,9 @@ site tem que entrar la'.
   recolhido em "📎 Anexar CAR" (`<details>`); sairam o template sem uso `cliente_cadastro.html` e
   7 funcoes sem uso do models.py (set_ndvi_oculta, set_whatsapp_send_hour, get_whatsapp_days(_pdf),
   delete_farm_ndvi_historico_de_site, atualizar_cliente_ponto, get_plano_fazenda).
+- **Graficos com metade da altura no celular** (pedido do Alan, 07/12/2026; tela < 576 px): aba Gráficos do site
+  (`.graf-canvas-wrap` 400 -> 200 px), "📈 Esporos por M³" de Recomendações (180 -> 90 px) e Gráficos do app
+  (`.grafico-doenca` 220 -> 110 px). No computador nada mudou; a rosa dos ventos ficou como estava.
 - **Caixas de esporos em Recomendações** (`.mini-card` em base.html, pedido do Alan, 13/11/2026): no
   maximo 8rem de largura; nome grande quebra em 2+ linhas em vez de esticar a caixa. Alertas (`.disease-card`)
   igual: nome/cientifico grande quebra dentro da caixa e as caixas de cada linha ficam da mesma altura.
