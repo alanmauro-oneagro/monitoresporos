@@ -5,6 +5,7 @@
     .fav-tabela td, .fav-tabela th { font-size: 0.78rem; padding: 0.25rem 0.3rem; }
     .fav-tabela td.risco-vermelho { background: #ff6b6b; } .fav-tabela td.risco-amarelo { background: #ffd43b; } .fav-tabela td.risco-verde { background: #51cf66; }
     .grafico-doenca { height: 220px; }
+    @media (max-width: 575.98px) { .grafico-doenca { height: 110px; } }  /* metade no celular (pedido do Alan, 07/12/2026) */
 </style>
 {% endblock %}
 {% block content %}
