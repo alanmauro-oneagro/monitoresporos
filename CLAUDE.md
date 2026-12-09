@@ -1631,7 +1631,7 @@ pra producao sozinha; testar tudo primeiro no QAP (ambiente de teste).
 - **Fase 7 -- carga final**: meta 1.500 simultaneos com p95 < 2 s nas
   telas principais; ajustar replicas/processos.
 
-## Projeto Inteligência Fitossanitária (plano aprovado; E1 e E2 feitas em 09/12/2026)
+## Projeto Inteligência Fitossanitária (plano aprovado; E1, E2 e E3 feitas em 09/12/2026)
 
 Plano em `PLANO_INTELIGENCIA_FITOSSANITARIA.md` (raiz): motor epidemiologico, pressao de inoculo, eventos
 favoraveis, IIH, IRF, aplicacoes estruturadas, protecao, alertas e relatorio semanal; 1a doenca mancha-alvo
@@ -1665,7 +1665,21 @@ estimada = `virtual_farms.interpolar_serie_diaria` com as reais no raio). De 01/
 a serie e' refeita inteira em memoria, mas grava so' os ultimos 15 dias (tudo na 1a vez ou no "Refazer todo o
 historico"). Tela: coluna "Inóculo" na lista de fazendas e, no "ver dias", grafico Chart.js (pressao, esporos, media 7 d)
 + tabela dos 14 dias com "Confere" (refaz com as leituras de agora). Cascatas: renomear/apagar fazenda virtual,
-fundir/juntar/excluir doenca. Proxima: E3 (eventos + IIH), so' com aprovacao.
+fundir/juntar/excluir doenca.
+**E3 -- eventos + IIH** (aprovada pelo Alan, 09/12/2026): `inteligencia/eventos.py` (evento = horas favoraveis SEGUIDAS
+-- `hora_favoravel` = regra do `calc_risco_diario_pct` com os parametros do modelo --, >= `molhamento_min_h`,
+interrupcao <= `tolerancia_interrupcao_h` nao quebra e nao conta na duracao, hora sem clima = interrupcao; severidade =
+duracao / minimo x fator de temperatura, teto 3; evento que passa da hora atual = 'previsto') e
+`inteligencia/indices.py` (IIH 0-100 = soma na janela de severidade dos eventos observados terminados no dia x pressao
+de inoculo x 0,9^dias, 100 = `IIH_REFERENCIA` 2 eventos completos com pressao 1; dia sem leitura usa a pressao dos 7
+dias anteriores; faixas 25/50/75; protecao = 0 ate' a E5; tudo provisorio, P4). Tabelas `fito_evento_infeccao`
+(troca os que terminam nos ultimos 15 dias + todos os previstos a cada rodada; tudo na 1a vez/completo) e
+`fito_indice_diario` (IIH ate' hoje, `irf`/`protecao` vazios ate' E4/E5). Horas da fazenda = principal + reserva nas
+que faltam (`processamento._horas_da_fazenda`, `weather_forecast.hora_atual_guardada`). Modelo sem temp_min/temp_max/
+ur_min/molhamento_min_h = erro no log. Tela: coluna IIH, grafico IIH x horas favoraveis, eventos dos 30 dias +
+previstos e tabela de 14 dias com "Regra atual" (comparacao: dias de 100% com/sem evento). Mudou o modelo = "Refazer
+todo o histórico". Cascatas iguais as da E2; `init_db` cria as tabelas fito_* antes da migracao de nome dos pontos so'
+clima. Proxima: E4 (IRF + previsao 5 dias), so' com aprovacao.
 
 ## Notas / historico arquivado
 

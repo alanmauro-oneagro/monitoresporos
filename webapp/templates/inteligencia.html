@@ -17,7 +17,7 @@
 
 <h4 class="mb-1">Inteligência Fitossanitária</h4>
 <div class="mb-3">
-    <span class="badge bg-secondary">Etapas 1 e 2 · modo sombra</span>
+    <span class="badge bg-secondary">Etapas 1 a 3 · modo sombra</span>
     <span class="small text-muted ms-1">Só o Master vê. Nada daqui aparece para os clientes nem muda os relatórios atuais.</span>
 </div>
 
@@ -107,11 +107,11 @@
                 {{ botao_atualizar("fito", url_for('inteligencia_processar', completo=1), "Refazer todo o histórico", "btn btn-sm btn-outline-secondary") }}
             </div>
         </div>
-        <p class="small text-muted mb-2">Todo dia a partir das {{ hora_fito }}:00 (Cuiabá): busca os esporos no BioScout, monta o clima diário de cada fazenda com as horas já guardadas (nenhuma consulta nova à Open-Meteo) e calcula a pressão de inóculo de cada doença com modelo ativo.{% if ultimo_dia %} Última rodada automática: {{ ultimo_dia[8:10] }}/{{ ultimo_dia[5:7] }}.{% endif %}</p>
+        <p class="small text-muted mb-2">Todo dia a partir das {{ hora_fito }}:00 (Cuiabá): busca os esporos no BioScout, monta o clima diário de cada fazenda com as horas já guardadas (nenhuma consulta nova à Open-Meteo) calcula a pressão de inóculo de cada doença com modelo ativo e, com as horas de clima, os eventos favoráveis à infecção e o IIH. Depois de mudar um modelo, use "Refazer todo o histórico".{% if ultimo_dia %} Última rodada automática: {{ ultimo_dia[8:10] }}/{{ ultimo_dia[5:7] }}.{% endif %}</p>
         {% if processamentos %}
         <div class="table-responsive">
             <table class="table table-sm align-middle mb-0 fito-tabela">
-                <thead><tr><th>Início</th><th>Tipo</th><th>Situação</th><th>Fazendas</th><th>Pontos</th><th>Dias gravados</th><th>Inóculo</th><th>BioScout</th><th>Quem</th></tr></thead>
+                <thead><tr><th>Início</th><th>Tipo</th><th>Situação</th><th>Fazendas</th><th>Pontos</th><th>Dias gravados</th><th>Inóculo</th><th>Eventos / IIH</th><th>BioScout</th><th>Quem</th></tr></thead>
                 <tbody>
                 {% for p in processamentos %}
                 <tr>
@@ -127,10 +127,11 @@
                     <td>{{ p.resumo.pontos if p.resumo else '-' }}{% if p.resumo and p.resumo.sem_dados %} <span class="text-muted" title="{{ p.resumo.sem_dados | join('\n') }}">({{ p.resumo.sem_dados | length }} sem dados)</span>{% endif %}</td>
                     <td>{{ p.resumo.dias_gravados if p.resumo else '-' }}</td>
                     <td>{% if p.resumo and p.resumo.inoculo_dias is defined %}{{ p.resumo.inoculo_dias }} dia(s) · {{ p.resumo.inoculo_series }} série(s){% else %}-{% endif %}</td>
+                    <td>{% if p.resumo and p.resumo.indice_dias is defined %}{{ p.resumo.eventos }} evento(s) · {{ p.resumo.indice_dias }} dia(s){% else %}-{% endif %}</td>
                     <td>{{ (p.resumo.bioscout if p.resumo and p.resumo.bioscout else '-') | truncate(40) }}</td>
                     <td>{{ p.disparado_por or '-' }}</td>
                 </tr>
-                {% if p.erros %}<tr><td colspan="9" class="small text-danger">{{ p.erros | join(' · ') | truncate(300) }}</td></tr>{% endif %}
+                {% if p.erros %}<tr><td colspan="10" class="small text-danger">{{ p.erros | join(' · ') | truncate(300) }}</td></tr>{% endif %}
                 {% endfor %}
                 </tbody>
             </table>
@@ -144,11 +145,11 @@
 {# ---------------- Clima diário ---------------- #}
 <div class="card shadow-sm mb-3 fito-card" id="clima-diario">
     <div class="card-body">
-        <h6 class="mb-2">Clima diário e pressão de inóculo por fazenda</h6>
+        <h6 class="mb-2">Clima diário, pressão de inóculo e IIH por fazenda</h6>
         {% if fazendas %}
         <div class="table-responsive">
             <table class="table table-sm align-middle mb-0 fito-tabela">
-                <thead><tr><th>Fazenda</th><th>Clima de</th><th>Dias</th><th>Período</th><th>Último observado</th><th>Inóculo</th><th></th></tr></thead>
+                <thead><tr><th>Fazenda</th><th>Clima de</th><th>Dias</th><th>Período</th><th>Último observado</th><th>Inóculo</th><th>IIH</th><th></th></tr></thead>
                 <tbody>
                 {% for f in fazendas %}
                 <tr class="{{ 'selecionada' if escolhida and escolhida.site_name == f.site_name else '' }}">
@@ -158,6 +159,7 @@
                     <td>{% if f.resumo.primeiro %}{{ f.resumo.primeiro[8:10] }}/{{ f.resumo.primeiro[5:7] }}/{{ f.resumo.primeiro[2:4] }} – {{ f.resumo.ultimo[8:10] }}/{{ f.resumo.ultimo[5:7] }}/{{ f.resumo.ultimo[2:4] }}{% else %}-{% endif %}</td>
                     <td>{% if f.resumo.ultimo_observado %}{{ f.resumo.ultimo_observado[8:10] }}/{{ f.resumo.ultimo_observado[5:7] }}{% else %}-{% endif %}</td>
                     <td>{% for i in f.inoculo %}<div class="text-nowrap">{{ i.nome_pt }}: {{ i.leituras }} leitura(s){% if i.ultima_leitura %}, última {{ i.ultima_leitura[8:10] }}/{{ i.ultima_leitura[5:7] }}{% endif %}</div>{% else %}<span class="text-muted">-</span>{% endfor %}</td>
+                    <td>{% for i in f.indices %}<div class="text-nowrap">{{ i.nome_pt }}: {{ '%.0f' % i.iih if i.iih is not none else '-' }} ({{ i.iih_faixa or '-' }}) · {{ i.eventos }} evento(s)</div>{% else %}<span class="text-muted">-</span>{% endfor %}</td>
                     <td><a href="{{ url_for('inteligencia', fazenda=f.site_name) }}#clima-diario">ver dias</a></td>
                 </tr>
                 {% endfor %}
@@ -228,9 +230,65 @@
         {% endfor %}
         </div>
         {% endif %}
+
+        {% if escolhida %}
+        <div id="infeccao">
+        {% for x in infeccao %}
+        <h6 class="mt-4 mb-1">{{ escolhida.nome }} — eventos favoráveis e IIH · {{ x.nome_pt }}</h6>
+        <p class="small text-muted mb-2">Evento = horas seguidas com temperatura entre {{ '%g' % x.modelo.temp_min }} e {{ '%g' % x.modelo.temp_max }} °C e molhamento (UR ≥ {{ '%g' % x.modelo.ur_min }}% ou chuva), por pelo menos {{ '%g' % x.modelo.molhamento_min_h }} h{% if x.modelo.tolerancia_interrupcao_h %}, aceitando interrupções de até {{ '%g' % x.modelo.tolerancia_interrupcao_h }} h{% endif %}. IIH (0 a 100) = eventos dos últimos {{ x.modelo.janela_iih_dias or 14 }} dias × pressão de inóculo, os mais recentes pesando mais. Proteção por aplicação entra na etapa 5.</p>
+        <div class="small mb-2">
+            <strong>{{ x.total_eventos }}</strong> evento(s) observado(s) no histórico ·
+            Regra de risco atual em 100%: <strong>{{ x.comparacao.dias_100 }}</strong> dia(s), {{ x.comparacao.com_evento }} com evento{% if x.comparacao.sem_evento %} e <span class="text-warning-emphasis">{{ x.comparacao.sem_evento }} sem evento (as horas favoráveis não foram seguidas)</span>{% endif %}.
+        </div>
+        <div style="position: relative; height: 220px;" class="mb-2"><canvas data-iih='{{ x.grafico | tojson }}'></canvas></div>
+        <div class="fw-semibold small mt-2 mb-1">Eventos dos últimos 30 dias e previstos</div>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-2 fito-tabela">
+                <thead><tr><th>Início</th><th>Fim</th><th>Duração</th><th>Temp. méd.</th><th>UR méd.</th><th>Chuva (mm)</th><th>Severidade</th><th>Origem</th></tr></thead>
+                <tbody>
+                {% for e in x.eventos %}
+                <tr class="{{ 'previsto' if e.origem == 'previsto' else '' }}">
+                    <td>{{ e.inicio[8:10] }}/{{ e.inicio[5:7] }} {{ e.inicio[11:16] }}</td>
+                    <td>{{ e.fim[8:10] }}/{{ e.fim[5:7] }} {{ e.fim[11:16] }}</td>
+                    <td>{{ '%g' % e.duracao_h }} h</td>
+                    <td>{{ '%.1f' % e.temp_media }}</td>
+                    <td>{{ '%.0f' % e.ur_media }}</td>
+                    <td>{{ '%.1f' % e.chuva_mm }}</td>
+                    <td>{{ '%.2f' % e.severidade }}</td>
+                    <td>{{ e.origem }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="8" class="text-muted small">Nenhum evento nos últimos 30 dias.</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0 fito-tabela">
+                <thead><tr><th>Dia</th><th>Horas favoráveis</th><th>Regra atual</th><th>Evento</th><th>Severidade</th><th>Pressão usada</th><th>IIH</th><th>Faixa</th><th>Clima</th></tr></thead>
+                <tbody>
+                {% for d in x.dias %}
+                <tr>
+                    <td>{{ d.data[8:10] }}/{{ d.data[5:7] }}{% if d.data == hoje %} (hoje){% endif %}</td>
+                    <td>{{ '%g' % d.horas_favoraveis if d.horas_favoraveis is not none else '-' }}</td>
+                    <td>{{ '%d%%' % d.risco_atual if d.risco_atual is not none else '-' }}</td>
+                    <td>{{ '✔' if d.tem_evento else '-' }}</td>
+                    <td>{{ '%.2f' % d.severidade_dia if d.severidade_dia else '-' }}</td>
+                    <td>{{ '%.2f' % d.pressao_inoculo if d.pressao_inoculo is not none else '-' }}</td>
+                    <td>{{ '%.0f' % d.iih if d.iih is not none else '-' }}</td>
+                    <td>{{ d.iih_faixa or '-' }}</td>
+                    <td class="small text-muted">{{ d.qualidade.horas or 0 }} h{% if d.qualidade.reserva %} ({{ d.qualidade.reserva }} da reserva){% endif %}</td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endfor %}
+        </div>
+        {% endif %}
     </div>
 </div>
-{% if inoculo %}
+{% if inoculo or infeccao %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.js"></script>
 <script>
 document.querySelectorAll("canvas[data-serie]").forEach(function (canvas) {
@@ -255,6 +313,29 @@ document.querySelectorAll("canvas[data-serie]").forEach(function (canvas) {
                 x: {ticks: {maxTicksLimit: 12, font: {size: 10}}},
                 p: {position: "left", min: 0, max: 1, title: {display: true, text: "Pressão"}},
                 c: {position: "right", beginAtZero: true, grid: {drawOnChartArea: false}, title: {display: true, text: "Esporos/m³"}}
+            }
+        }
+    });
+});
+document.querySelectorAll("canvas[data-iih]").forEach(function (canvas) {
+    if (!window.Chart) return;
+    var s = JSON.parse(canvas.dataset.iih);
+    new Chart(canvas, {
+        data: {
+            labels: s.datas.map(function (d) { return d.slice(8, 10) + "/" + d.slice(5, 7); }),
+            datasets: [
+                {type: "line", label: "IIH (0 a 100)", data: s.iih, borderColor: "#862e9c", backgroundColor: "#862e9c",
+                 pointRadius: 1.5, borderWidth: 1.5, yAxisID: "i"},
+                {type: "bar", label: "Horas favoráveis", data: s.horas, backgroundColor: "rgba(25, 113, 194, 0.35)", yAxisID: "h"}
+            ]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false, interaction: {mode: "index", intersect: false},
+            plugins: {legend: {labels: {boxWidth: 12, font: {size: 11}}}},
+            scales: {
+                x: {ticks: {maxTicksLimit: 12, font: {size: 10}}},
+                i: {position: "left", min: 0, max: 100, title: {display: true, text: "IIH"}},
+                h: {position: "right", min: 0, max: 24, grid: {drawOnChartArea: false}, title: {display: true, text: "Horas"}}
             }
         }
     });

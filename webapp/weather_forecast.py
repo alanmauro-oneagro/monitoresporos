@@ -935,6 +935,14 @@ def horas_guardadas(tipo, chave):
     return horas, hoje, registro.get("fonte")
 
 
+def hora_atual_guardada(tipo, chave):
+    """Hora local de agora ("AAAA-MM-DDTHH:00") pelo fuso guardado do ponto (sem fuso = Cuiaba): horas antes
+    dela sao observadas, a partir dela previsao."""
+    with _lock:
+        offset = (_carregar()[tipo].get(chave) or {}).get("utc_offset")
+    return _hora_atual_local({"utc_offset": -4 * 3600 if offset is None else offset})
+
+
 def chave_ponto(lat, lon):
     return _chave(lat, lon)
 
