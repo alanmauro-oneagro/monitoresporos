@@ -1229,6 +1229,9 @@ def init_db():
     except Exception:
         pass
 
+    _criar_tabelas_fito(conn)
+    _semear_modelos_fito(conn)
+
     conn.commit()
     conn.close()
 
@@ -1784,6 +1787,7 @@ def merge_duplicate_disease_translations(canonico_por_atual):
                 ("doenca_cultura", "doenca_en"), ("doenca_pais", "doenca_en"), ("fungicida_overrides", "doenca"),
                 ("fungicida_ordem", "doenca"), ("fungicida_registro_bloqueado", "doenca"),
         ("fungicida_nota_doenca", "doenca"), ("fungicida_importado_item", "doenca"), ("fungicida_monitoramento", "doenca"),
+        ("fito_modelo_doenca", "doenca_en"),
             ):
                 # OR IGNORE: se a canonica ja tiver uma linha com a mesma
                 # chave (tipo/idx/etc), mantem a dela -- o DELETE logo
@@ -1863,6 +1867,7 @@ def delete_disease_translation(display_name_en):
         ("doenca_cultura", "doenca_en"), ("doenca_pais", "doenca_en"), ("fungicida_overrides", "doenca"),
         ("fungicida_ordem", "doenca"), ("fungicida_registro_bloqueado", "doenca"),
         ("fungicida_nota_doenca", "doenca"), ("fungicida_importado_item", "doenca"), ("fungicida_monitoramento", "doenca"),
+        ("fito_modelo_doenca", "doenca_en"),
     ):
         conn.execute(f"DELETE FROM {tabela} WHERE {coluna} = ?", (display_name_en,))
     conn.execute("DELETE FROM disease_translations WHERE display_name_en = ?", (display_name_en,))
@@ -3080,6 +3085,7 @@ _TABELAS_FUNGICIDA_DOENCA = (
     ("fungicida_overrides", "doenca"), ("fungicida_ordem", "doenca"),
     ("fungicida_registro_bloqueado", "doenca"), ("fungicida_nota_doenca", "doenca"),
     ("fungicida_importado_item", "doenca"), ("fungicida_monitoramento", "doenca"),
+    ("fito_modelo_doenca", "doenca_en"),
 )
 
 
@@ -3594,6 +3600,7 @@ _VIRTUAL_FARM_RENAME_TABLES = (
     "farm_culturas", "weather_station_overrides", "farm_ndvi_area", "farm_ndvi_car", "farm_ndvi_historico",
     "site_country_overrides", "site_climate_notes", "ndvi_agendamento", "ndvi_whatsapp_ativos",
     "whatsapp_schedule_horarios", "site_solo_cache", "cliente_pontos", "planos_fazenda", "fazendas_dados",
+    "fito_site_clima",
 )
 
 
@@ -3697,6 +3704,7 @@ def delete_virtual_farm(site_name):
     conn.execute("DELETE FROM farm_aplicacoes WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM farm_espacamento_plantio WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM farm_culturas WHERE site_name = ?", (site_name,))
+    conn.execute("DELETE FROM fito_site_clima WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM weather_station_overrides WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM farm_ndvi_area WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM farm_ndvi_car WHERE site_name = ?", (site_name,))
@@ -5183,3 +5191,295 @@ def desvincular_fazenda(user_id, ponto_id):
     conn.commit()
     conn.close()
     return site
+
+
+# ---------------------------------------------------------------------------
+# Inteligencia Fitossanitaria (etapa E1, aprovada pelo Alan em 09/12/2026; plano em
+# PLANO_INTELIGENCIA_FITOSSANITARIA.md). Tabelas novas `fito_*`, sem mexer nas existentes.
+# ---------------------------------------------------------------------------
+
+# Campos numericos do modelo de doenca (os que a tela edita).
+FITO_CAMPOS_NUMERICOS = (
+    "temp_min", "temp_otima_min", "temp_otima_max", "temp_max", "ur_min", "chuva_molha_mm",
+    "molhamento_min_h", "tolerancia_interrupcao_h", "janela_iih_dias", "decaimento_iih",
+    "residual_padrao_dias", "chuva_lavagem_mm",
+)
+FITO_CAMPOS_TEXTO = ("culturas", "fonte_cientifica", "observacao")
+FITO_DOENCA_INICIAL = "Target Spot"  # mancha-alvo (Corynespora cassiicola)
+
+
+def _criar_tabelas_fito(conn):
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS fito_modelo_doenca (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            doenca_en TEXT NOT NULL,
+            versao INTEGER NOT NULL,
+            ativo INTEGER NOT NULL DEFAULT 1,
+            modo TEXT NOT NULL DEFAULT 'sombra',
+            culturas TEXT,
+            temp_min REAL, temp_otima_min REAL, temp_otima_max REAL, temp_max REAL,
+            ur_min REAL,
+            chuva_molha_mm REAL,
+            molhamento_min_h REAL,
+            tolerancia_interrupcao_h REAL,
+            agua_livre_inibe INTEGER NOT NULL DEFAULT 0,
+            janela_iih_dias REAL,
+            decaimento_iih REAL,
+            residual_padrao_dias REAL,
+            chuva_lavagem_mm REAL,
+            faixas_irf TEXT, faixas_iih TEXT, pesos TEXT,
+            fonte_cientifica TEXT,
+            observacao TEXT,
+            criado_em TEXT NOT NULL, criado_por TEXT,
+            atualizado_em TEXT, atualizado_por TEXT,
+            UNIQUE (doenca_en, versao)
+        );
+
+        CREATE TABLE IF NOT EXISTS fito_ponto_clima (
+            chave TEXT PRIMARY KEY,
+            tipo TEXT NOT NULL,
+            lat REAL, lon REAL,
+            descricao TEXT,
+            atualizado_em TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS fito_site_clima (
+            site_name TEXT PRIMARY KEY,
+            ponto_principal TEXT NOT NULL,
+            ponto_reserva TEXT,
+            atualizado_em TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS fito_clima_diario (
+            ponto_chave TEXT NOT NULL,
+            data TEXT NOT NULL,
+            origem TEXT NOT NULL,
+            fonte TEXT,
+            temp_media REAL, temp_min REAL, temp_max REAL,
+            ur_media REAL, horas_ur90 INTEGER,
+            chuva_mm REAL,
+            horas_validas INTEGER NOT NULL DEFAULT 0,
+            atualizado_em TEXT,
+            PRIMARY KEY (ponto_chave, data)
+        );
+
+        CREATE TABLE IF NOT EXISTS fito_processamento (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tipo TEXT NOT NULL,
+            inicio TEXT NOT NULL,
+            fim TEXT,
+            situacao TEXT NOT NULL DEFAULT 'rodando',
+            resumo TEXT,
+            erros TEXT,
+            disparado_por TEXT
+        );
+        """
+    )
+
+
+def _semear_modelos_fito(conn):
+    """Modelo da mancha-alvo, UMA vez (setting `fito_modelos_semeados`), em modo sombra. Parametros
+    provisorios: a germinacao que o site ja' usa pra doenca (aba Doencas e Culturas), senao a de
+    `_PESQUISA_GERMINACAO` (25-30 C, UR 90%, 12 h). Pendente P4 do plano (validacao agronomica)."""
+    if conn.execute("SELECT 1 FROM app_settings WHERE key = 'fito_modelos_semeados'").fetchone():
+        return
+    linha = conn.execute(
+        "SELECT germ_temp_min, germ_temp_max, germ_ur_min, germ_molhamento_horas, germ_agua_livre_inibe"
+        " FROM disease_translations WHERE display_name_en = ?", (FITO_DOENCA_INICIAL,)).fetchone()
+    linha = dict(linha) if linha else {}
+    if not conn.execute("SELECT 1 FROM fito_modelo_doenca WHERE doenca_en = ?", (FITO_DOENCA_INICIAL,)).fetchone():
+        conn.execute(
+            "INSERT INTO fito_modelo_doenca (doenca_en, versao, ativo, modo, culturas, temp_min, temp_max, ur_min,"
+            " chuva_molha_mm, molhamento_min_h, tolerancia_interrupcao_h, agua_livre_inibe, janela_iih_dias,"
+            " fonte_cientifica, observacao, criado_em, criado_por) VALUES (?, 1, 1, 'sombra', ?, ?, ?, ?, 0.2, ?, 0, ?, 14, ?, ?, ?, ?)",
+            (FITO_DOENCA_INICIAL, json.dumps(["Soja"], ensure_ascii=False),
+             linha.get("germ_temp_min") if linha.get("germ_temp_min") is not None else 25,
+             linha.get("germ_temp_max") if linha.get("germ_temp_max") is not None else 30,
+             linha.get("germ_ur_min") if linha.get("germ_ur_min") is not None else 90,
+             linha.get("germ_molhamento_horas") or 12,
+             1 if linha.get("germ_agua_livre_inibe") else 0,
+             "Provisório: parâmetros de germinação já usados no site para a mancha-alvo.",
+             "Pendente P4 do plano: referência bibliográfica e validação agronômica.",
+             _agora_cuiaba(), "sistema"))
+    conn.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('fito_modelos_semeados', '1')")
+
+
+def _fito_modelo_dict(row):
+    d = dict(row)
+    try:
+        d["culturas"] = json.loads(d.get("culturas") or "[]")
+    except ValueError:
+        d["culturas"] = []
+    return d
+
+
+def fito_modelos(doenca_en=None, so_ativos=False):
+    sql, args = "SELECT * FROM fito_modelo_doenca WHERE 1 = 1", []
+    if doenca_en:
+        sql += " AND doenca_en = ?"
+        args.append(doenca_en)
+    if so_ativos:
+        sql += " AND ativo = 1"
+    conn = get_db()
+    rows = conn.execute(sql + " ORDER BY doenca_en, versao DESC", args).fetchall()
+    conn.close()
+    return [_fito_modelo_dict(r) for r in rows]
+
+
+def fito_modelo(modelo_id):
+    conn = get_db()
+    row = conn.execute("SELECT * FROM fito_modelo_doenca WHERE id = ?", (modelo_id,)).fetchone()
+    conn.close()
+    return _fito_modelo_dict(row) if row else None
+
+
+def fito_atualizar_modelo(modelo_id, campos, por=None):
+    """Grava os campos editados na versao (so' os conhecidos)."""
+    validos = {k: v for k, v in campos.items()
+               if k in FITO_CAMPOS_NUMERICOS + FITO_CAMPOS_TEXTO + ("agua_livre_inibe",)}
+    if "culturas" in validos:
+        validos["culturas"] = json.dumps(validos["culturas"] or [], ensure_ascii=False)
+    if not validos:
+        return
+    validos["atualizado_em"], validos["atualizado_por"] = _agora_cuiaba(), por
+    conn = get_db()
+    conn.execute(f"UPDATE fito_modelo_doenca SET {', '.join(f'{k} = ?' for k in validos)} WHERE id = ?",
+                 (*validos.values(), modelo_id))
+    conn.commit()
+    conn.close()
+
+
+def fito_nova_versao(modelo_id, por=None):
+    """Copia a versao na proxima (ativa) e desativa as outras da doenca. Devolve o id novo."""
+    conn = get_db()
+    atual = conn.execute("SELECT * FROM fito_modelo_doenca WHERE id = ?", (modelo_id,)).fetchone()
+    if not atual:
+        conn.close()
+        return None
+    atual = dict(atual)
+    proxima = conn.execute("SELECT MAX(versao) FROM fito_modelo_doenca WHERE doenca_en = ?",
+                           (atual["doenca_en"],)).fetchone()[0] + 1
+    for k in ("id", "atualizado_em", "atualizado_por"):
+        atual.pop(k)
+    atual.update(versao=proxima, ativo=1, criado_em=_agora_cuiaba(), criado_por=por)
+    conn.execute("UPDATE fito_modelo_doenca SET ativo = 0 WHERE doenca_en = ?", (atual["doenca_en"],))
+    cur = conn.execute(f"INSERT INTO fito_modelo_doenca ({', '.join(atual)}) VALUES ({', '.join('?' * len(atual))})",
+                       tuple(atual.values()))
+    conn.commit()
+    novo = cur.lastrowid
+    conn.close()
+    return novo
+
+
+def fito_gravar_pontos(pontos, ligacoes):
+    """`pontos` = [{chave, tipo, lat, lon, descricao}]; `ligacoes` = {site: (principal, reserva)}. Fazenda que
+    saiu da lista perde a ligacao (o clima diario do ponto fica)."""
+    agora = _agora_cuiaba()
+    conn = get_db()
+    for p in pontos:
+        conn.execute(
+            "INSERT INTO fito_ponto_clima (chave, tipo, lat, lon, descricao, atualizado_em) VALUES (?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT(chave) DO UPDATE SET tipo = excluded.tipo, lat = excluded.lat, lon = excluded.lon,"
+            " descricao = excluded.descricao, atualizado_em = excluded.atualizado_em",
+            (p["chave"], p["tipo"], p.get("lat"), p.get("lon"), p.get("descricao"), agora))
+    conn.execute("DELETE FROM fito_site_clima")
+    conn.executemany("INSERT INTO fito_site_clima (site_name, ponto_principal, ponto_reserva, atualizado_em)"
+                     " VALUES (?, ?, ?, ?)", [(s, pr, rs, agora) for s, (pr, rs) in ligacoes.items()])
+    conn.commit()
+    conn.close()
+
+
+def fito_site_clima():
+    conn = get_db()
+    rows = conn.execute("SELECT * FROM fito_site_clima ORDER BY site_name").fetchall()
+    conn.close()
+    return {r["site_name"]: dict(r) for r in rows}
+
+
+def fito_pontos_clima():
+    conn = get_db()
+    rows = conn.execute("SELECT * FROM fito_ponto_clima").fetchall()
+    conn.close()
+    return {r["chave"]: dict(r) for r in rows}
+
+
+_FITO_CLIMA_COLUNAS = ("ponto_chave", "data", "origem", "fonte", "temp_media", "temp_min", "temp_max",
+                       "ur_media", "horas_ur90", "chuva_mm", "horas_validas", "atualizado_em")
+
+
+def fito_gravar_clima_diario(linhas):
+    """Grava (substitui) os dias. Idempotente: a chave e' (ponto, data)."""
+    if not linhas:
+        return 0
+    agora = _agora_cuiaba()
+    conn = get_db()
+    conn.executemany(
+        f"INSERT OR REPLACE INTO fito_clima_diario ({', '.join(_FITO_CLIMA_COLUNAS)})"
+        f" VALUES ({', '.join('?' * len(_FITO_CLIMA_COLUNAS))})",
+        [tuple({**l, "atualizado_em": agora}.get(c) for c in _FITO_CLIMA_COLUNAS) for l in linhas])
+    conn.commit()
+    conn.close()
+    return len(linhas)
+
+
+def fito_clima_diario(ponto_chave, inicio=None, fim=None):
+    sql, args = "SELECT * FROM fito_clima_diario WHERE ponto_chave = ?", [ponto_chave]
+    if inicio:
+        sql += " AND data >= ?"
+        args.append(inicio)
+    if fim:
+        sql += " AND data <= ?"
+        args.append(fim)
+    conn = get_db()
+    rows = conn.execute(sql + " ORDER BY data", args).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def fito_resumo_clima():
+    """{ponto: {dias, primeiro, ultimo, ultimo_medido}} -- quantos dias de clima diario cada ponto tem."""
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT ponto_chave, COUNT(*) AS dias, MIN(data) AS primeiro, MAX(data) AS ultimo,"
+        " MAX(CASE WHEN origem != 'previsto' THEN data END) AS ultimo_observado, MAX(atualizado_em) AS atualizado_em"
+        " FROM fito_clima_diario GROUP BY ponto_chave").fetchall()
+    conn.close()
+    return {r["ponto_chave"]: dict(r) for r in rows}
+
+
+def fito_iniciar_processamento(tipo, disparado_por=None):
+    conn = get_db()
+    # So' roda um por vez (trava em inteligencia.processamento): o que ficou "rodando" caiu com o servidor.
+    conn.execute("UPDATE fito_processamento SET situacao = 'interrompido' WHERE situacao = 'rodando'")
+    cur = conn.execute("INSERT INTO fito_processamento (tipo, inicio, disparado_por) VALUES (?, ?, ?)",
+                       (tipo, _agora_cuiaba(), disparado_por))
+    conn.commit()
+    novo = cur.lastrowid
+    conn.close()
+    return novo
+
+
+def fito_finalizar_processamento(proc_id, resumo, erros=None):
+    conn = get_db()
+    conn.execute("UPDATE fito_processamento SET fim = ?, situacao = ?, resumo = ?, erros = ? WHERE id = ?",
+                 (_agora_cuiaba(), "com_erros" if erros else "ok", json.dumps(resumo, ensure_ascii=False),
+                  json.dumps(erros, ensure_ascii=False) if erros else None, proc_id))
+    conn.commit()
+    conn.close()
+
+
+def fito_processamentos(limite=10):
+    conn = get_db()
+    rows = conn.execute("SELECT * FROM fito_processamento ORDER BY id DESC LIMIT ?", (limite,)).fetchall()
+    conn.close()
+    resultado = []
+    for r in rows:
+        d = dict(r)
+        for campo in ("resumo", "erros"):
+            try:
+                d[campo] = json.loads(d[campo]) if d[campo] else None
+            except ValueError:
+                pass
+        resultado.append(d)
+    return resultado

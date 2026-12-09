@@ -1533,7 +1533,7 @@ pra producao sozinha; testar tudo primeiro no QAP (ambiente de teste).
     agendador, a partir das 3h de Cuiaba, guarda 7 em
     `<pasta do banco>/backups/`) + botao "Baixar backup do banco" em
     Exportar (`/admin/exportar/backup`, Master, .db.gz).
-  - Testes: `python -m unittest tests.test_telas tests.test_assinaturas tests.test_solicitacoes tests.test_planos tests.test_sinal_celular tests.test_fazenda_estimada tests.test_whatsapp_desconectado tests.test_menu_config tests.test_fazenda_adicional`
+  - Testes: `python -m unittest tests.test_telas tests.test_assinaturas tests.test_solicitacoes tests.test_planos tests.test_sinal_celular tests.test_fazenda_estimada tests.test_whatsapp_desconectado tests.test_menu_config tests.test_fazenda_adicional tests.test_inteligencia`
     (rodar de `webapp/`). `test_telas` abre TODA tela GET sem parametro
     com Master/Administrador/Usuario/Cliente (sem erro 500, rede
     desligada) e confere as regras de acesso; tambem passa o JavaScript de
@@ -1631,12 +1631,30 @@ pra producao sozinha; testar tudo primeiro no QAP (ambiente de teste).
 - **Fase 7 -- carga final**: meta 1.500 simultaneos com p95 < 2 s nas
   telas principais; ajustar replicas/processos.
 
-## Projeto Inteligência Fitossanitária (proposta, 09/12/2026)
+## Projeto Inteligência Fitossanitária (plano aprovado; E1 feita em 09/12/2026)
 
-Analise e plano em `PLANO_INTELIGENCIA_FITOSSANITARIA.md` (raiz): motor epidemiologico, pressao de inoculo, eventos
+Plano em `PLANO_INTELIGENCIA_FITOSSANITARIA.md` (raiz): motor epidemiologico, pressao de inoculo, eventos
 favoraveis, IIH, IRF, aplicacoes estruturadas, protecao, alertas e relatorio semanal; 1a doenca mancha-alvo
-(*Corynespora cassiicola*). **Nada implementado** -- aguardando o Alan validar a arquitetura, responder as pendencias
-P1-P10 e aprovar a etapa E1. Nao comecar codigo sem essa aprovacao.
+(*Corynespora cassiicola*, chave `Target Spot`). Cada etapa so' comeca com a aprovacao do Alan.
+**E1 -- fundacao** (aprovada pelo Alan, 09/12/2026): pacote `webapp/inteligencia/` (`modelos.py` campos/conferencia,
+`clima_diario.py` agregados do dia, `processamento.py` rodada com trava e progresso) + tabelas novas em `models.py`
+(`_criar_tabelas_fito`, funcoes `fito_*`): `fito_modelo_doenca` (parametros VERSIONADOS por doenca; modo `sombra`;
+mancha-alvo semeada 1x -- setting `fito_modelos_semeados` -- com a germinacao que o site ja' usa: 25-30 C, UR 90%,
+12 h, provisorio ate' a pendencia P4), `fito_ponto_clima`, `fito_site_clima` (ponto principal = estacao oficial
+medida, reserva = Open-Meteo na coordenada de clima; mesma ordem do `_completar_clima_horario`), `fito_clima_diario`
+(por ponto e dia: origem medido/modelo/previsto, temp. media/min/max, UR media, horas UR >= 90, chuva, horas validas;
+feito SO' com as horas ja' guardadas -- `weather_forecast.horas_guardadas`, nenhuma consulta nova a' Open-Meteo; dias
+alem dos 400 do JSON ficam no banco) e `fito_processamento` (log). Rodada diaria `_fito_agendado` no loop do agendador
+a partir das 5:00 de Cuiaba (`HORA_FITO`, setting `fito_ultimo_dia`, falha = nova tentativa em 30 min): PRIMEIRO
+busca o BioScout e espera (`_fito_buscar_bioscout` -- antes a busca so' acontecia quando alguem abria uma tela) e
+depois refaz o clima diario (ultimos 15 dias + previsao; ponto novo = todo o historico). Tela Master
+**"Inteligência Fitossanitária"** (Configuracoes, `/inteligencia`, `@master_required`, chave de menu `inteligencia`):
+modelos (campos salvam sozinhos, `inteligencia_modelo_salvar`, ordem das temperaturas conferida; "Nova versão" guarda
+a atual), Processamento ("🔄 Processar agora" / "Refazer todo o histórico", `inteligencia_processar`, progresso
+`estado_atualizacao("fito")`, ultimas 10 rodadas) e Clima diario por fazenda ("ver dias": 14 dias + previsao com a
+coluna "Confere" -- refaz a conta com as horas guardadas). Cascatas: `fito_site_clima` no renomear/apagar fazenda
+virtual; `fito_modelo_doenca` no fundir/juntar/excluir doenca. Nada disso aparece pro cliente nem muda relatorio.
+Teste `tests.test_inteligencia`. Proxima: E2 (pressao de inoculo), so' com aprovacao.
 
 ## Notas / historico arquivado
 

@@ -1,0 +1,198 @@
+{% extends "base.html" %}
+{% from "_botao_atualizar.html" import botao_atualizar %}
+{% block title %}Inteligência Fitossanitária - OneAgro App{% endblock %}
+{% block content %}
+<style>
+.fito-card summary { list-style: none; cursor: pointer; }
+.fito-card summary::-webkit-details-marker { display: none; }
+.fito-card summary .seta::before { content: "▶"; display: inline-block; width: 1.1rem; font-size: 0.75rem; }
+.fito-card details[open] > summary .seta::before { content: "▼"; }
+.fito-campos { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 0.5rem 1rem; }
+.fito-campos label { font-size: 0.85rem; }
+.fito-etapa { font-size: 0.72rem; color: #6c757d; }
+.fito-tabela td, .fito-tabela th { white-space: nowrap; }
+.fito-tabela tr.previsto td { color: #6c757d; font-style: italic; }
+.fito-tabela tr.selecionada td { background: #e8f5e9; }
+</style>
+
+<h4 class="mb-1">Inteligência Fitossanitária</h4>
+<div class="mb-3">
+    <span class="badge bg-secondary">Etapa 1 · modo sombra</span>
+    <span class="small text-muted ms-1">Só o Master vê. Nada daqui aparece para os clientes nem muda os relatórios atuais.</span>
+</div>
+
+{# ---------------- Modelos de doença ---------------- #}
+<div class="card shadow-sm mb-3 fito-card">
+    <div class="card-body">
+        <h6 class="mb-2">Modelos de doença</h6>
+        <p class="small text-muted mb-2">Parâmetros provisórios até a validação agronômica (pendência P4 do plano). As alterações salvam sozinhas na versão atual; "Nova versão" guarda a atual e abre uma cópia para mudar.</p>
+        {% for m in modelos %}
+        <details class="border-top pt-2 mt-2" id="modelo-{{ m.id }}">
+            <summary>
+                <span class="seta"></span><span class="fw-bold farm-toggle">{{ m.nome_pt }}</span>
+                {% if m.nome_cientifico %}<span class="small text-muted fst-italic">({{ m.nome_cientifico }})</span>{% endif %}
+                <span class="badge bg-light text-dark border ms-1">versão {{ m.versao }}</span>
+                <span class="badge {{ 'bg-success' if m.modo == 'publicado' else 'bg-warning text-dark' }}">{{ 'publicado' if m.modo == 'publicado' else 'sombra' }}</span>
+            </summary>
+            <form method="post" action="{{ url_for('inteligencia_modelo_salvar', modelo_id=m.id) }}" data-autosave class="mt-2">
+                {% for titulo, campos in grupos %}
+                <div class="fw-semibold small mt-2 mb-1">{{ titulo }}</div>
+                <div class="fito-campos">
+                    {% for c in campos %}
+                    {% set r = rotulos[c] %}
+                    <div>
+                        <label class="form-label mb-0" for="m{{ m.id }}-{{ c }}">{{ r[1] }}{% if r[2] %} ({{ r[2] }}){% endif %}</label>
+                        <input type="text" inputmode="decimal" class="form-control form-control-sm" id="m{{ m.id }}-{{ c }}" name="{{ c }}"
+                               value="{{ '' if m[c] is none else ('%g' % m[c]) }}" placeholder="pendente">
+                        <div class="fito-etapa">usado a partir da {{ r[3] }}</div>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% if titulo == "Condições de infecção" %}
+                <input type="hidden" name="agua_livre_inibe_enviado" value="1">
+                <div class="form-check mt-2">
+                    <input class="form-check-input" type="checkbox" name="agua_livre_inibe" value="1" id="m{{ m.id }}-agua" {% if m.agua_livre_inibe %}checked{% endif %}>
+                    <label class="form-check-label small" for="m{{ m.id }}-agua">Água livre (chuva) atrapalha a germinação</label>
+                </div>
+                {% endif %}
+                {% endfor %}
+                <div class="fw-semibold small mt-3 mb-1">Culturas</div>
+                <input type="hidden" name="culturas_enviado" value="1">
+                <div class="d-flex flex-wrap gap-3">
+                    {% for c in culturas %}
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" name="culturas" value="{{ c }}" id="m{{ m.id }}-cult-{{ loop.index }}" {% if c in m.culturas %}checked{% endif %}>
+                        <label class="form-check-label small" for="m{{ m.id }}-cult-{{ loop.index }}">{{ c }}</label>
+                    </div>
+                    {% endfor %}
+                </div>
+                <div class="row g-2 mt-2">
+                    <div class="col-md-6">
+                        <label class="form-label mb-0" for="m{{ m.id }}-fonte">Fonte científica</label>
+                        <textarea class="form-control form-control-sm" rows="2" id="m{{ m.id }}-fonte" name="fonte_cientifica">{{ m.fonte_cientifica or '' }}</textarea>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label mb-0" for="m{{ m.id }}-obs">Observação</label>
+                        <textarea class="form-control form-control-sm" rows="2" id="m{{ m.id }}-obs" name="observacao">{{ m.observacao or '' }}</textarea>
+                    </div>
+                </div>
+                <div class="small text-muted mt-2">
+                    Criada em {{ m.criado_em[:16] | replace('T', ' ') }}{% if m.criado_por %} por {{ m.criado_por }}{% endif %}{% if m.atualizado_em %} · alterada em {{ m.atualizado_em[:16] | replace('T', ' ') }}{% if m.atualizado_por %} por {{ m.atualizado_por }}{% endif %}{% endif %}
+                    <span class="autosave-status ms-2"></span>
+                </div>
+            </form>
+            <form method="post" action="{{ url_for('inteligencia_modelo_nova_versao', modelo_id=m.id) }}" class="mt-2"
+                  onsubmit="return confirm('Guardar a versão {{ m.versao }} e criar a versão {{ m.versao + 1 }}?');">
+                <button type="submit" class="btn btn-sm btn-outline-secondary">Nova versão</button>
+            </form>
+            {% if m.anteriores %}
+            <div class="small text-muted mt-2">Versões anteriores:
+                {% for v in m.anteriores %}<span class="text-nowrap">v{{ v.versao }} ({{ v.criado_em[:10] }})</span>{% if not loop.last %}, {% endif %}{% endfor %}
+            </div>
+            {% endif %}
+        </details>
+        {% else %}
+        <p class="text-muted small mb-0">Nenhum modelo cadastrado.</p>
+        {% endfor %}
+    </div>
+</div>
+
+{# ---------------- Processamento ---------------- #}
+<div class="card shadow-sm mb-3 fito-card">
+    <div class="card-body">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+            <h6 class="mb-0">Processamento</h6>
+            <div class="d-flex gap-2">
+                {{ botao_atualizar("fito", url_for('inteligencia_processar'), "🔄 Processar agora") }}
+                {{ botao_atualizar("fito", url_for('inteligencia_processar', completo=1), "Refazer todo o histórico", "btn btn-sm btn-outline-secondary") }}
+            </div>
+        </div>
+        <p class="small text-muted mb-2">Todo dia a partir das {{ hora_fito }}:00 (Cuiabá): busca os esporos no BioScout e monta o clima diário de cada fazenda com as horas já guardadas (nenhuma consulta nova à Open-Meteo).{% if ultimo_dia %} Última rodada automática: {{ ultimo_dia[8:10] }}/{{ ultimo_dia[5:7] }}.{% endif %}</p>
+        {% if processamentos %}
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0 fito-tabela">
+                <thead><tr><th>Início</th><th>Tipo</th><th>Situação</th><th>Fazendas</th><th>Pontos</th><th>Dias gravados</th><th>BioScout</th><th>Quem</th></tr></thead>
+                <tbody>
+                {% for p in processamentos %}
+                <tr>
+                    <td>{{ p.inicio[8:10] }}/{{ p.inicio[5:7] }} {{ p.inicio[11:16] }}</td>
+                    <td>{{ p.tipo }}{% if p.resumo and p.resumo.completo %} (completo){% endif %}</td>
+                    <td>
+                        {% if p.situacao == 'ok' %}<span class="text-success">✔ ok</span>
+                        {% elif p.situacao == 'rodando' %}🔄 rodando
+                        {% elif p.situacao == 'com_erros' %}<span class="text-danger" title="{{ (p.erros or []) | join('\n') }}">⚠ {{ (p.erros or []) | length }} erro(s)</span>
+                        {% else %}<span class="text-muted">{{ p.situacao }}</span>{% endif %}
+                    </td>
+                    <td>{{ p.resumo.fazendas if p.resumo else '-' }}</td>
+                    <td>{{ p.resumo.pontos if p.resumo else '-' }}{% if p.resumo and p.resumo.sem_dados %} <span class="text-muted" title="{{ p.resumo.sem_dados | join('\n') }}">({{ p.resumo.sem_dados | length }} sem dados)</span>{% endif %}</td>
+                    <td>{{ p.resumo.dias_gravados if p.resumo else '-' }}</td>
+                    <td>{{ (p.resumo.bioscout if p.resumo and p.resumo.bioscout else '-') | truncate(40) }}</td>
+                    <td>{{ p.disparado_por or '-' }}</td>
+                </tr>
+                {% if p.erros %}<tr><td colspan="8" class="small text-danger">{{ p.erros | join(' · ') | truncate(300) }}</td></tr>{% endif %}
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="small text-muted mb-0">Ainda não rodou.</p>
+        {% endif %}
+    </div>
+</div>
+
+{# ---------------- Clima diário ---------------- #}
+<div class="card shadow-sm mb-3 fito-card" id="clima-diario">
+    <div class="card-body">
+        <h6 class="mb-2">Clima diário por fazenda</h6>
+        {% if fazendas %}
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0 fito-tabela">
+                <thead><tr><th>Fazenda</th><th>Clima de</th><th>Dias</th><th>Período</th><th>Último observado</th><th></th></tr></thead>
+                <tbody>
+                {% for f in fazendas %}
+                <tr class="{{ 'selecionada' if escolhida and escolhida.site_name == f.site_name else '' }}">
+                    <td class="fw-semibold">{{ f.nome }}</td>
+                    <td>{{ f.ponto.descricao or f.ponto.chave }}{% if f.reserva %}<div class="small text-muted">reserva: {{ f.reserva.descricao }}</div>{% endif %}</td>
+                    <td>{{ f.resumo.dias or 0 }}</td>
+                    <td>{% if f.resumo.primeiro %}{{ f.resumo.primeiro[8:10] }}/{{ f.resumo.primeiro[5:7] }}/{{ f.resumo.primeiro[2:4] }} – {{ f.resumo.ultimo[8:10] }}/{{ f.resumo.ultimo[5:7] }}/{{ f.resumo.ultimo[2:4] }}{% else %}-{% endif %}</td>
+                    <td>{% if f.resumo.ultimo_observado %}{{ f.resumo.ultimo_observado[8:10] }}/{{ f.resumo.ultimo_observado[5:7] }}{% else %}-{% endif %}</td>
+                    <td><a href="{{ url_for('inteligencia', fazenda=f.site_name) }}#clima-diario">ver dias</a></td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="small text-muted mb-0">Nenhuma fazenda processada ainda. Use "Processar agora".</p>
+        {% endif %}
+
+        {% if escolhida %}
+        <h6 class="mt-3 mb-1">{{ escolhida.nome }} — últimos 14 dias e previsão</h6>
+        <p class="small text-muted mb-2">"Confere" refaz a conta com as horas guardadas agora: ✔ = igual ao gravado. Dia em itálico = previsão (é refeito na próxima rodada).</p>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0 fito-tabela">
+                <thead><tr><th>Dia</th><th>Origem</th><th>Temp. méd.</th><th>Mín.</th><th>Máx.</th><th>UR méd.</th><th>Horas UR ≥ 90%</th><th>Chuva (mm)</th><th>Horas</th><th>Confere</th></tr></thead>
+                <tbody>
+                {% for d in dias %}
+                <tr class="{{ 'previsto' if d.origem == 'previsto' else '' }}">
+                    <td>{{ d.data[8:10] }}/{{ d.data[5:7] }}{% if d.data == hoje %} (hoje){% endif %}</td>
+                    <td>{{ d.origem }}{% if d.fonte %} <span class="text-muted small">· {{ d.fonte }}</span>{% endif %}</td>
+                    <td>{{ '%.1f' % d.temp_media if d.temp_media is not none else '-' }}</td>
+                    <td>{{ '%.1f' % d.temp_min if d.temp_min is not none else '-' }}</td>
+                    <td>{{ '%.1f' % d.temp_max if d.temp_max is not none else '-' }}</td>
+                    <td>{{ '%.0f' % d.ur_media if d.ur_media is not none else '-' }}</td>
+                    <td>{{ d.horas_ur90 if d.horas_ur90 is not none else '-' }}</td>
+                    <td>{{ '%.1f' % d.chuva_mm if d.chuva_mm is not none else '-' }}</td>
+                    <td>{{ d.horas_validas }}</td>
+                    <td>{% if d.confere is none %}<span class="text-muted">-</span>{% elif d.confere %}<span class="text-success">✔</span>{% else %}<span class="text-warning" title="As horas guardadas mudaram depois da última rodada">≠</span>{% endif %}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="10" class="text-muted small">Sem dias gravados para esta fazenda.</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

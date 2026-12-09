@@ -922,6 +922,23 @@ def atualizar_estacao_recente(country_code, codigo, uf):
     return True
 
 
+def horas_guardadas(tipo, chave):
+    """Copia das horas JA' GUARDADAS (sem nenhuma chamada de rede) -- usado pela Inteligencia Fitossanitaria
+    (`inteligencia.clima_diario`). `tipo` = "pontos" (Open-Meteo, chave "lat,lon" de `_chave`) ou "estacoes"
+    ("pais:codigo"). Devolve (horas {"AAAA-MM-DDTHH:MM": [temp, ur, chuva, vento]}, hoje local "AAAA-MM-DD", fonte)
+    -- hoje pelo fuso da coordenada (estacao oficial, sem fuso guardado = Cuiaba)."""
+    with _lock:
+        registro = _carregar()[tipo].get(chave) or {}
+        horas = dict(registro.get("horas") or {})
+    offset = registro.get("utc_offset")
+    hoje = _hora_atual_local({"utc_offset": -4 * 3600 if offset is None else offset})[:10]
+    return horas, hoje, registro.get("fonte")
+
+
+def chave_ponto(lat, lon):
+    return _chave(lat, lon)
+
+
 def salvar():
     with _lock:
         _salvar()
