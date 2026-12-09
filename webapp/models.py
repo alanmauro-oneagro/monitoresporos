@@ -1164,6 +1164,7 @@ def init_db():
     # vez so' aqui, com a mesma propagacao de rename do
     # `update_virtual_farm`, pra nao depender de alguem reabrir e salvar
     # o ponto na mao pra ele migrar.
+    _criar_tabelas_fito(conn)  # o rename abaixo tambem passa pelas tabelas fito_*
     for row in conn.execute("SELECT site_name, nome FROM virtual_farms WHERE tipo = 'clima'").fetchall():
         esperado = _virtual_farm_site_name(row["nome"], "clima")
         if row["site_name"] != esperado:
@@ -1788,6 +1789,7 @@ def merge_duplicate_disease_translations(canonico_por_atual):
                 ("fungicida_ordem", "doenca"), ("fungicida_registro_bloqueado", "doenca"),
         ("fungicida_nota_doenca", "doenca"), ("fungicida_importado_item", "doenca"), ("fungicida_monitoramento", "doenca"),
         ("fito_modelo_doenca", "doenca_en"), ("fito_inoculo_diario", "doenca_en"),
+        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"),
             ):
                 # OR IGNORE: se a canonica ja tiver uma linha com a mesma
                 # chave (tipo/idx/etc), mantem a dela -- o DELETE logo
@@ -1868,6 +1870,7 @@ def delete_disease_translation(display_name_en):
         ("fungicida_ordem", "doenca"), ("fungicida_registro_bloqueado", "doenca"),
         ("fungicida_nota_doenca", "doenca"), ("fungicida_importado_item", "doenca"), ("fungicida_monitoramento", "doenca"),
         ("fito_modelo_doenca", "doenca_en"), ("fito_inoculo_diario", "doenca_en"),
+        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"),
     ):
         conn.execute(f"DELETE FROM {tabela} WHERE {coluna} = ?", (display_name_en,))
     conn.execute("DELETE FROM disease_translations WHERE display_name_en = ?", (display_name_en,))
@@ -3086,6 +3089,7 @@ _TABELAS_FUNGICIDA_DOENCA = (
     ("fungicida_registro_bloqueado", "doenca"), ("fungicida_nota_doenca", "doenca"),
     ("fungicida_importado_item", "doenca"), ("fungicida_monitoramento", "doenca"),
     ("fito_modelo_doenca", "doenca_en"), ("fito_inoculo_diario", "doenca_en"),
+        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"),
 )
 
 
@@ -3600,7 +3604,7 @@ _VIRTUAL_FARM_RENAME_TABLES = (
     "farm_culturas", "weather_station_overrides", "farm_ndvi_area", "farm_ndvi_car", "farm_ndvi_historico",
     "site_country_overrides", "site_climate_notes", "ndvi_agendamento", "ndvi_whatsapp_ativos",
     "whatsapp_schedule_horarios", "site_solo_cache", "cliente_pontos", "planos_fazenda", "fazendas_dados",
-    "fito_site_clima", "fito_inoculo_diario",
+    "fito_site_clima", "fito_inoculo_diario", "fito_evento_infeccao", "fito_indice_diario",
 )
 
 
@@ -3706,6 +3710,8 @@ def delete_virtual_farm(site_name):
     conn.execute("DELETE FROM farm_culturas WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM fito_site_clima WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM fito_inoculo_diario WHERE site_name = ?", (site_name,))
+    conn.execute("DELETE FROM fito_evento_infeccao WHERE site_name = ?", (site_name,))
+    conn.execute("DELETE FROM fito_indice_diario WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM weather_station_overrides WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM farm_ndvi_area WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM farm_ndvi_car WHERE site_name = ?", (site_name,))
@@ -5281,6 +5287,36 @@ def _criar_tabelas_fito(conn):
             PRIMARY KEY (site_name, doenca_en, data)
         );
 
+        CREATE TABLE IF NOT EXISTS fito_evento_infeccao (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            site_name TEXT NOT NULL,
+            doenca_en TEXT NOT NULL,
+            modelo_id INTEGER,
+            inicio TEXT NOT NULL,
+            fim TEXT NOT NULL,
+            duracao_h REAL, temp_media REAL, ur_media REAL, chuva_mm REAL,
+            severidade REAL,
+            origem TEXT NOT NULL,
+            criado_em TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_fito_evento ON fito_evento_infeccao (site_name, doenca_en, fim);
+
+        CREATE TABLE IF NOT EXISTS fito_indice_diario (
+            site_name TEXT NOT NULL,
+            doenca_en TEXT NOT NULL,
+            data TEXT NOT NULL,
+            modelo_id INTEGER,
+            iih REAL, iih_faixa TEXT,
+            irf REAL, irf_faixa TEXT,
+            pressao_inoculo REAL,
+            protecao REAL,
+            horas_favoraveis REAL,
+            severidade_dia REAL,
+            qualidade TEXT,
+            calculado_em TEXT,
+            PRIMARY KEY (site_name, doenca_en, data)
+        );
+
         CREATE TABLE IF NOT EXISTS fito_processamento (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             tipo TEXT NOT NULL,
@@ -5507,6 +5543,100 @@ def fito_resumo_inoculo():
         " MAX(CASE WHEN origem != 'sem_leitura' THEN data END) AS ultima_leitura,"
         " SUM(CASE WHEN origem != 'sem_leitura' THEN 1 ELSE 0 END) AS leituras"
         " FROM fito_inoculo_diario GROUP BY site_name, doenca_en").fetchall()
+    conn.close()
+    return {(r["site_name"], r["doenca_en"]): dict(r) for r in rows}
+
+
+_FITO_EVENTO_COLUNAS = ("site_name", "doenca_en", "modelo_id", "inicio", "fim", "duracao_h", "temp_media",
+                        "ur_media", "chuva_mm", "severidade", "origem", "criado_em")
+
+
+def fito_gravar_eventos(site_name, doenca_en, modelo_id, eventos, desde=None):
+    """Troca os eventos da fazenda e doenca que terminam a partir de `desde` (None = todos) pelos `eventos`
+    recalculados (so' os que terminam a partir de `desde`). Previstos antigos saem sempre."""
+    agora = _agora_cuiaba()
+    if desde:
+        eventos = [e for e in eventos if e["fim"] >= desde]
+    conn = get_db()
+    sql, args = "DELETE FROM fito_evento_infeccao WHERE site_name = ? AND doenca_en = ?", [site_name, doenca_en]
+    if desde:
+        sql += " AND (fim >= ? OR origem = 'previsto')"
+        args.append(desde)
+    conn.execute(sql, args)
+    conn.executemany(
+        f"INSERT INTO fito_evento_infeccao ({', '.join(_FITO_EVENTO_COLUNAS)})"
+        f" VALUES ({', '.join('?' * len(_FITO_EVENTO_COLUNAS))})",
+        [tuple({**e, "site_name": site_name, "doenca_en": doenca_en, "modelo_id": modelo_id,
+                "criado_em": agora}.get(c) for c in _FITO_EVENTO_COLUNAS) for e in eventos])
+    conn.commit()
+    conn.close()
+    return len(eventos)
+
+
+def fito_eventos(site_name, doenca_en, desde=None):
+    sql, args = "SELECT * FROM fito_evento_infeccao WHERE site_name = ? AND doenca_en = ?", [site_name, doenca_en]
+    if desde:
+        sql += " AND fim >= ?"
+        args.append(desde)
+    conn = get_db()
+    rows = conn.execute(sql + " ORDER BY inicio", args).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+_FITO_INDICE_COLUNAS = ("site_name", "doenca_en", "data", "modelo_id", "iih", "iih_faixa", "irf", "irf_faixa",
+                        "pressao_inoculo", "protecao", "horas_favoraveis", "severidade_dia", "qualidade",
+                        "calculado_em")
+
+
+def fito_gravar_indices(linhas):
+    if not linhas:
+        return 0
+    agora = _agora_cuiaba()
+    conn = get_db()
+    conn.executemany(
+        f"INSERT OR REPLACE INTO fito_indice_diario ({', '.join(_FITO_INDICE_COLUNAS)})"
+        f" VALUES ({', '.join('?' * len(_FITO_INDICE_COLUNAS))})",
+        [tuple({**l, "calculado_em": agora}.get(c) for c in _FITO_INDICE_COLUNAS) for l in linhas])
+    conn.commit()
+    conn.close()
+    return len(linhas)
+
+
+def fito_indices(site_name, doenca_en, inicio=None, fim=None):
+    sql, args = "SELECT * FROM fito_indice_diario WHERE site_name = ? AND doenca_en = ?", [site_name, doenca_en]
+    if inicio:
+        sql += " AND data >= ?"
+        args.append(inicio)
+    if fim:
+        sql += " AND data <= ?"
+        args.append(fim)
+    conn = get_db()
+    rows = conn.execute(sql + " ORDER BY data", args).fetchall()
+    conn.close()
+    resultado = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["qualidade"] = json.loads(d["qualidade"]) if d["qualidade"] else {}
+        except ValueError:
+            d["qualidade"] = {}
+        resultado.append(d)
+    return resultado
+
+
+def fito_resumo_indices():
+    """{(fazenda, doenca): {dias, ultimo, iih (do ultimo dia), eventos}}."""
+    conn = get_db()
+    rows = conn.execute(
+        "SELECT i.site_name, i.doenca_en, COUNT(*) AS dias, MAX(i.data) AS ultimo,"
+        " (SELECT iih FROM fito_indice_diario j WHERE j.site_name = i.site_name AND j.doenca_en = i.doenca_en"
+        "  ORDER BY j.data DESC LIMIT 1) AS iih,"
+        " (SELECT iih_faixa FROM fito_indice_diario j WHERE j.site_name = i.site_name AND j.doenca_en = i.doenca_en"
+        "  ORDER BY j.data DESC LIMIT 1) AS iih_faixa,"
+        " (SELECT COUNT(*) FROM fito_evento_infeccao e WHERE e.site_name = i.site_name AND e.doenca_en = i.doenca_en"
+        "  AND e.origem = 'observado') AS eventos"
+        " FROM fito_indice_diario i GROUP BY i.site_name, i.doenca_en").fetchall()
     conn.close()
     return {(r["site_name"], r["doenca_en"]): dict(r) for r in rows}
 

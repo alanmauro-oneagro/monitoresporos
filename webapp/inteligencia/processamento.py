@@ -1,4 +1,4 @@
-"""Processamento do motor: clima diario (E1) e pressao de inoculo (E2). Um por vez; grava o log em
+"""Processamento do motor: clima diario (E1), pressao de inoculo (E2), eventos e IIH (E3). Um por vez; grava o log em
 `fito_processamento`."""
 import threading
 from datetime import date, timedelta
@@ -6,7 +6,7 @@ from datetime import date, timedelta
 import models
 import weather_forecast
 
-from . import clima_diario, inoculo
+from . import clima_diario, eventos, indices, inoculo
 
 DIAS_REPROCESSAR = 15  # rodada diaria refaz os ultimos 15 dias (+ previsao); ponto novo = todo o historico guardado
 
@@ -52,6 +52,7 @@ def rodar(resolver, tipo="diario", completo=False, disparado_por=None, extra=Non
                   "completo": completo, **(extra or {})}
         if fontes_inoculo:
             resumo.update(_rodar_inoculo(fontes_inoculo(), completo, erros))
+        resumo.update(_rodar_eventos(ligacoes, pontos, completo, erros))
         models.fito_finalizar_processamento(proc, resumo, erros)
         return proc
     except Exception as exc:
@@ -81,5 +82,77 @@ def _rodar_inoculo(fontes, completo, erros):
                 gravados += models.fito_gravar_inoculo(linhas)
         except Exception as exc:
             erros.append(f"inóculo {site} / {doenca}: {str(exc)[:200]}")
-        _estado["pct"] = 50 + int(50 * i / len(pares))
+        _estado["pct"] = 50 + int(25 * i / len(pares))
     return {"inoculo_series": series, "inoculo_dias": gravados}
+
+
+def _store(chave):
+    """'estacao:BR:A917' -> ('estacoes', 'BR:A917'); 'om:-13.1,-55.2' -> ('pontos', '-13.1,-55.2')."""
+    prefixo, resto = chave.split(":", 1)
+    return ("estacoes" if prefixo == "estacao" else "pontos"), resto
+
+
+def _horas_da_fazenda(principal, reserva, pontos, cache):
+    """Horas do ponto principal; as que faltam (ex.: previsao, quando o principal e' estacao) vem da reserva.
+    Devolve (horas, agora, qualidade {dia: {principal, reserva}})."""
+    def ler(chave):
+        if chave not in cache:
+            tipo, store_chave = _store(chave)
+            horas, _hoje, _fonte = weather_forecast.horas_guardadas(tipo, store_chave)
+            cache[chave] = (horas, weather_forecast.hora_atual_guardada(tipo, store_chave))
+        return cache[chave]
+    horas_p, agora = ler(principal)
+    horas_r = ler(reserva)[0] if reserva and reserva in pontos else {}
+    juntas, qualidade = {}, {}
+    for t, v in horas_r.items():
+        juntas[t] = v
+        qualidade.setdefault(t[:10], {"principal": 0, "reserva": 0})["reserva"] += 1
+    for t, v in horas_p.items():
+        q = qualidade.setdefault(t[:10], {"principal": 0, "reserva": 0})
+        if t in juntas:
+            q["reserva"] -= 1
+        q["principal"] += 1
+        juntas[t] = v
+    return juntas, agora, qualidade
+
+
+def _rodar_eventos(ligacoes, pontos, completo, erros):
+    """Eventos (observados + previstos) e IIH de cada fazenda com clima x modelo ativo. Serie inteira em memoria;
+    grava tudo na 1a vez (ou `completo`), senao so' o que termina nos ultimos DIAS_REPROCESSAR dias."""
+    modelos = []
+    for m in models.fito_modelos(so_ativos=True):
+        falta = eventos.parametros_faltando(m)
+        if falta:
+            erros.append(f"modelo {m['doenca_en']} v{m['versao']}: falta {', '.join(falta)}")
+        else:
+            modelos.append(m)
+    ja_tem = models.fito_resumo_indices()
+    cache, n_eventos, n_dias = {}, 0, 0
+    itens = list(ligacoes.items())
+    for i, (site, (principal, reserva)) in enumerate(itens, 1):
+        try:
+            if principal not in pontos:
+                continue
+            horas, agora, qualidade = _horas_da_fazenda(principal, reserva, pontos, cache)
+            if not horas:
+                continue
+            hoje = agora[:10]
+            primeiro = max(inoculo.INICIO_HISTORICO, min(horas)[:10])
+            if primeiro > hoje:
+                continue
+            corte = (date.fromisoformat(hoje) - timedelta(days=DIAS_REPROCESSAR)).isoformat()
+            for m in modelos:
+                doenca = m["doenca_en"]
+                novo = completo or (site, doenca) not in ja_tem
+                lista = eventos.detectar(m, horas, agora)
+                n_eventos += models.fito_gravar_eventos(site, doenca, m["id"], lista, desde=None if novo else corte)
+                linhas = indices.calcular(
+                    site, m, lista, {l["data"]: l for l in models.fito_inoculo(site, doenca)},
+                    eventos.horas_favoraveis_por_dia(m, horas), qualidade, primeiro, hoje)
+                if not novo:
+                    linhas = [l for l in linhas if l["data"] >= corte]
+                n_dias += models.fito_gravar_indices(linhas)
+        except Exception as exc:
+            erros.append(f"eventos {site}: {str(exc)[:200]}")
+        _estado["pct"] = 75 + int(25 * i / max(1, len(itens)))
+    return {"eventos": n_eventos, "indice_dias": n_dias}

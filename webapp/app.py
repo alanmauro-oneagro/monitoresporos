@@ -53,7 +53,7 @@ import whatsapp
 import whatsapp_cloud_api
 import whatsapp_umbler
 import weather_forecast
-from inteligencia import clima_diario as fito_clima, inoculo as fito_inoculo, modelos as fito_modelos, processamento as fito_proc
+from inteligencia import clima_diario as fito_clima, eventos as fito_eventos, inoculo as fito_inoculo, modelos as fito_modelos, processamento as fito_proc
 import inmet_stations
 import virtual_farms
 import cotacao
@@ -3879,12 +3879,56 @@ def _contexto_mapa():
     )
 
 
+def _fito_tela_eventos(escolhida, ativos, pontos):
+    """Eventos e IIH da fazenda escolhida, com a comparacao contra a regra de risco atual (`calc_risco_diario_pct`
+    com os parametros do modelo, nas mesmas horas): dia de 100% sem evento = horas favoraveis nao continuas."""
+    site = escolhida["site_name"]
+    horas, agora, _q = fito_proc._horas_da_fazenda(escolhida["ponto_principal"], escolhida["ponto_reserva"], pontos, {})
+    por_dia = {}
+    for t, v in horas.items():
+        por_dia.setdefault(t[:10], []).append({"temp": v[0], "umidade": v[1], "chuva": v[2] if len(v) > 2 else 0})
+    inicio14 = (_hoje_cuiaba() - timedelta(days=13)).isoformat()
+    resultado = []
+    for m in ativos:
+        indices = models.fito_indices(site, m["doenca_en"])
+        if not indices:
+            continue
+        lista = models.fito_eventos(site, m["doenca_en"])
+        dias_com_evento = set()
+        for e in lista:
+            if e["origem"] != "observado":
+                continue
+            t = e["inicio"]
+            while t <= e["fim"]:
+                dias_com_evento.add(t[:10])
+                t = (datetime.fromisoformat(t) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:00")
+        doenca_regra = {"germ_temp_min": m["temp_min"], "germ_temp_max": m["temp_max"], "germ_ur_min": m["ur_min"],
+                        "germ_agua_livre_inibe": m["agua_livre_inibe"], "germ_molhamento_horas": m["molhamento_min_h"]}
+        cem = sem_evento = 0
+        for d in indices:
+            d["risco_atual"] = calc_risco_diario_pct(doenca_regra, por_dia.get(d["data"]))
+            d["tem_evento"] = d["data"] in dias_com_evento
+            if d["risco_atual"] == 100:
+                cem += 1
+                sem_evento += 0 if d["tem_evento"] else 1
+        resultado.append({
+            "doenca_en": m["doenca_en"], "nome_pt": m["nome_pt"], "modelo": m,
+            "dias": [d for d in indices if d["data"] >= inicio14],
+            "eventos": [e for e in lista if e["fim"] >= (_hoje_cuiaba() - timedelta(days=30)).isoformat()],
+            "total_eventos": sum(1 for e in lista if e["origem"] == "observado"),
+            "comparacao": {"dias_100": cem, "com_evento": cem - sem_evento, "sem_evento": sem_evento},
+            "grafico": {"datas": [d["data"] for d in indices[-120:]], "iih": [d["iih"] for d in indices[-120:]],
+                        "horas": [d["horas_favoraveis"] for d in indices[-120:]]},
+        })
+    return resultado
+
+
 @app.route("/inteligencia")
 @login_required
 @master_required
 def inteligencia():
     """Inteligência Fitossanitária (modo sombra, so' Master): modelos de doenca, processamento diario, clima
-    diario (E1) e pressao de inoculo (E2) por fazenda, cada um com a conferencia contra os dados de agora."""
+    diario (E1), pressao de inoculo (E2) e eventos + IIH (E3) por fazenda, cada um com a conferencia contra os dados de agora."""
     traducoes = models.get_all_disease_translations()
     ativos = models.fito_modelos(so_ativos=True)
     for m in ativos:
@@ -3892,7 +3936,7 @@ def inteligencia():
         m["nome_cientifico"] = (traducoes.get(m["doenca_en"]) or {}).get("nome_cientifico")
         m["anteriores"] = [v for v in models.fito_modelos(m["doenca_en"]) if v["id"] != m["id"]]
     ligacoes, pontos, resumo = models.fito_site_clima(), models.fito_pontos_clima(), models.fito_resumo_clima()
-    resumo_inoculo = models.fito_resumo_inoculo()
+    resumo_inoculo, resumo_indices = models.fito_resumo_inoculo(), models.fito_resumo_indices()
     for site, _doenca in resumo_inoculo:
         ligacoes.setdefault(site, {"site_name": site, "ponto_principal": None, "ponto_reserva": None})
     fazendas = sorted(ligacoes.values(), key=lambda l: _nome_exibicao(l["site_name"]).lower())
@@ -3903,6 +3947,8 @@ def inteligencia():
         l["reserva"] = pontos.get(l["ponto_reserva"]) if l["ponto_reserva"] else None
         l["inoculo"] = [dict(resumo_inoculo[(l["site_name"], m["doenca_en"])], nome_pt=m["nome_pt"])
                         for m in ativos if (l["site_name"], m["doenca_en"]) in resumo_inoculo]
+        l["indices"] = [dict(resumo_indices[(l["site_name"], m["doenca_en"])], nome_pt=m["nome_pt"])
+                        for m in ativos if (l["site_name"], m["doenca_en"]) in resumo_indices]
     escolhida = next((l for l in fazendas if l["site_name"] == request.args.get("fazenda")), None)
     dias, inoculo = [], []
     if escolhida and escolhida["ponto"]:
@@ -3947,10 +3993,11 @@ def inteligencia():
                             "perigo": next((d["limiar_perigo"] for d in reversed(gravado) if d["limiar_perigo"]), None),
                             "atencao": next((d["limiar_atencao"] for d in reversed(gravado) if d["limiar_atencao"]), None)},
             })
+    infeccao = _fito_tela_eventos(escolhida, ativos, pontos) if escolhida and escolhida["ponto"] else []
     return render_template(
         "inteligencia.html", modelos=ativos, grupos=fito_modelos.GRUPOS, rotulos={c[0]: c for c in fito_modelos.CAMPOS},
         culturas=models.get_culturas_ativas(), processamentos=models.fito_processamentos(10), fazendas=fazendas,
-        escolhida=escolhida, dias=dias, inoculo=inoculo, hoje=_hoje_cuiaba().isoformat(), hora_fito=HORA_FITO,
+        escolhida=escolhida, dias=dias, inoculo=inoculo, infeccao=infeccao, hoje=_hoje_cuiaba().isoformat(), hora_fito=HORA_FITO,
         ultimo_dia=models.get_setting("fito_ultimo_dia"),
     )
 

@@ -1,4 +1,4 @@
-"""Inteligencia Fitossanitaria, etapas E1 e E2 (aprovadas pelo Alan em 09/12/2026): modelo da mancha-alvo em modo sombra,
+"""Inteligencia Fitossanitaria, etapas E1, E2 e E3 (aprovadas pelo Alan em 09/12/2026): modelo da mancha-alvo em modo sombra,
 clima diario consolidado por ponto de clima, processamento diario (busca BioScout + clima) e a tela do Master.
 
 Rodar a partir de webapp/:  python -m unittest tests.test_inteligencia
@@ -18,7 +18,7 @@ import models  # noqa: E402
 import weather_forecast  # noqa: E402
 import data_reader  # noqa: E402
 import virtual_farms  # noqa: E402
-from inteligencia import clima_diario, inoculo  # noqa: E402
+from inteligencia import clima_diario, eventos, indices, inoculo  # noqa: E402
 
 LAT, LON = -13.1111, -55.2222
 
@@ -361,3 +361,137 @@ class InteligenciaE2Test(unittest.TestCase):
         self.assertTrue(models.fito_inoculo(novo, self.DOENCA))
         models.delete_virtual_farm(novo)
         self.assertEqual(models.fito_inoculo(novo, self.DOENCA), [])
+
+
+MODELO = {"id": 1, "doenca_en": "Target Spot", "temp_min": 25, "temp_max": 30, "ur_min": 90, "chuva_molha_mm": 0.2,
+          "molhamento_min_h": 12, "tolerancia_interrupcao_h": 0, "agua_livre_inibe": 0, "janela_iih_dias": 14}
+
+
+def _dia(dia, favoraveis):
+    """24 horas: as da lista `favoraveis` com 27 C e UR 95; as outras 20 C e UR 60."""
+    return {f"{dia}T{h:02d}:00": ([27.0, 95.0, 0.0, 0] if h in favoraveis else [20.0, 60.0, 0.0, 0]) for h in range(24)}
+
+
+class InteligenciaE3Test(unittest.TestCase):
+    """Eventos favoraveis a' infeccao (continuidade) e IIH."""
+
+    def test_evento_precisa_de_horas_seguidas(self):
+        seguidas = eventos.detectar(MODELO, _dia("2026-01-10", range(2, 14)), "2026-02-01T00:00")
+        self.assertEqual(len(seguidas), 1)
+        e = seguidas[0]
+        self.assertEqual((e["inicio"], e["fim"], e["duracao_h"], e["origem"]), ("2026-01-10T02:00", "2026-01-10T13:00", 12, "observado"))
+        self.assertEqual(e["severidade"], 1.0)
+        # 12 horas soltas: a regra de risco atual da' 100%, mas nao ha' evento.
+        soltas = _dia("2026-01-10", range(0, 24, 2))
+        self.assertEqual(eventos.detectar(MODELO, soltas, "2026-02-01T00:00"), [])
+        horas = [{"temp": v[0], "umidade": v[1], "chuva": v[2]} for v in soltas.values()]
+        regra = {"germ_temp_min": 25, "germ_temp_max": 30, "germ_ur_min": 90, "germ_molhamento_horas": 12}
+        self.assertEqual(webapp.calc_risco_diario_pct(regra, horas), 100)
+        # Tolerancia de 1 h junta as horas soltas (12 favoraveis, a duracao nao conta as interrupcoes).
+        com_tolerancia = eventos.detectar(dict(MODELO, tolerancia_interrupcao_h=1), soltas, "2026-02-01T00:00")
+        self.assertEqual([(e["inicio"], e["fim"], e["duracao_h"]) for e in com_tolerancia],
+                         [("2026-01-10T00:00", "2026-01-10T22:00", 12)])
+        # 11 horas = curto demais; hora que falta quebra o evento.
+        self.assertEqual(eventos.detectar(MODELO, _dia("2026-01-10", range(2, 13)), "2026-02-01T00:00"), [])
+        faltando = _dia("2026-01-10", range(0, 22))
+        del faltando["2026-01-10T08:00"]
+        self.assertEqual(eventos.detectar(MODELO, faltando, "2026-02-01T00:00")[0]["inicio"], "2026-01-10T09:00")
+
+    def test_evento_atravessa_a_noite_previsto_e_agua_livre(self):
+        horas = {**_dia("2026-01-10", range(18, 24)), **_dia("2026-01-11", range(0, 8))}
+        lista = eventos.detectar(MODELO, horas, "2026-01-11T05:00")
+        self.assertEqual([(e["inicio"], e["fim"], e["origem"]) for e in lista],
+                         [("2026-01-10T18:00", "2026-01-11T07:00", "previsto")])
+        chuva = {t: [27.0, 70.0, 1.0, 0] for t in _dia("2026-01-10", [])}
+        self.assertEqual(len(eventos.detectar(MODELO, chuva, "2026-02-01T00:00")), 1)
+        self.assertEqual(eventos.detectar(dict(MODELO, agua_livre_inibe=1), chuva, "2026-02-01T00:00"), [])
+
+    def test_severidade_pela_temperatura(self):
+        m = dict(MODELO, temp_otima_min=26, temp_otima_max=28)
+        self.assertEqual(eventos.fator_temperatura(m, 27), 1.0)
+        self.assertEqual(eventos.fator_temperatura(m, 25), 0.5)
+        self.assertEqual(eventos.fator_temperatura(m, 29), 0.75)
+        longo = eventos.detectar(MODELO, _dia("2026-01-10", range(0, 24)), "2026-02-01T00:00")
+        self.assertEqual(longo[0]["severidade"], 2.0)
+
+    def test_iih(self):
+        horas = {}
+        for d in range(5):
+            horas.update(_dia(f"2026-01-1{d}", range(0, 12)))
+        lista = eventos.detectar(MODELO, horas, "2026-02-01T00:00")
+        self.assertEqual(len(lista), 5)
+        inoculo_dia = {f"2026-01-1{d}": {"pressao": 0.5, "dias_sem_leitura": 0} for d in range(3)}
+        linhas = indices.calcular("Zzz", MODELO, lista, inoculo_dia, eventos.horas_favoraveis_por_dia(MODELO, horas),
+                                  {}, "2026-01-10", "2026-01-25")
+        por_dia = {l["data"]: l for l in linhas}
+        esperado = lambda dias: round(min(100, 100 * sum(0.5 * 0.9 ** k for k in dias) / 2), 1)  # noqa: E731
+        self.assertEqual(por_dia["2026-01-10"]["iih"], esperado([0]))
+        self.assertEqual(por_dia["2026-01-14"]["iih"], esperado([0, 1, 2, 3, 4]))  # 13 e 14 usam a pressao do dia 12
+        self.assertEqual(por_dia["2026-01-14"]["pressao_inoculo"], 0.5)
+        self.assertEqual(por_dia["2026-01-20"]["iih"], esperado([6, 7, 8, 9, 10]))
+        self.assertIsNone(por_dia["2026-01-20"]["pressao_inoculo"])  # mais de 7 dias sem leitura
+        self.assertEqual(por_dia["2026-01-24"]["iih"], esperado([10, 11, 12, 13]))  # o dia 10 saiu da janela de 14
+        self.assertEqual(por_dia["2026-01-25"]["iih"], esperado([11, 12, 13]))
+        self.assertEqual(por_dia["2026-01-12"]["horas_favoraveis"], 12)
+        self.assertEqual(indices.faixa(10, [25, 50, 75]), "Baixo")
+        self.assertEqual(indices.faixa(80, [25, 50, 75]), "Muito alto")
+
+
+class InteligenciaE3ProcessamentoTest(unittest.TestCase):
+    """Rodada diaria grava eventos e IIH; tela e cascatas."""
+    setUpClass = InteligenciaE1Test.setUpClass
+    tearDown = InteligenciaE1Test.tearDown
+    _logado = InteligenciaE1Test._logado
+
+    def setUp(self):
+        InteligenciaE1Test.setUp(self)
+        horas = {}
+        for dia in self.dias:
+            horas.update(_dia(dia, range(0, 14)))
+        weather_forecast._carregar()["pontos"][self.chave_om]["horas"] = horas
+        models.fito_gravar_inoculo([{"site_name": self.site, "doenca_en": "Target Spot", "data": d, "pressao": 0.5,
+                                     "origem": "leitura", "dias_sem_leitura": 0} for d in self.dias])
+
+    def test_rodada_grava_eventos_iih_e_tela(self):
+        proc = webapp._fito_rodada(tipo="manual", completo=True, disparado_por="teste")
+        self.assertEqual(models.fito_processamentos(1)[0]["situacao"], "ok", models.fito_processamentos(1)[0])
+        self.assertTrue(proc)
+        lista = models.fito_eventos(self.site, "Target Spot")
+        self.assertEqual(len(lista), len(self.dias))
+        agora = weather_forecast.hora_atual_guardada("pontos", self.chave_om)
+        for e in lista:
+            self.assertEqual(e["duracao_h"], 14)
+            self.assertEqual(e["origem"], "previsto" if e["fim"] >= agora else "observado")
+        indices_ = {d["data"]: d for d in models.fito_indices(self.site, "Target Spot")}
+        hoje = self.hoje.isoformat()
+        self.assertEqual(max(indices_), hoje)  # IIH so' ate' hoje
+        observados = [d for d in self.dias if d < hoje] + ([hoje] if f"{hoje}T13:00" < agora else [])
+        sev = 14 / 12
+        esperado = round(min(100, 100 * sum(sev * 0.5 * 0.9 ** k for k in range(len(observados))) / 2), 1)
+        self.assertEqual(indices_[observados[-1]]["iih"], esperado)
+        # Rodar de novo nao duplica.
+        webapp._fito_rodada(tipo="manual", disparado_por="teste")
+        self.assertEqual(len(models.fito_eventos(self.site, "Target Spot")), len(self.dias))
+        c = self._logado(models.MASTER_PRINCIPAL)
+        html = c.get(f"/inteligencia?fazenda={self.site}").get_data(as_text=True)
+        self.assertIn("eventos favoráveis e IIH", html)
+        self.assertIn("data-iih=", html)
+        self.assertIn(f"{len(observados)}</strong> evento(s) observado(s)", html)
+        # Cascatas: renomear e apagar a fazenda.
+        novo = models.update_virtual_farm(self.site, nome="Zzz Teste Fito E3", lat=LAT, lon=LON, raio_km=30)
+        self.assertEqual(models.fito_eventos(self.site, "Target Spot"), [])
+        self.assertTrue(models.fito_eventos(novo, "Target Spot"))
+        self.assertTrue(models.fito_indices(novo, "Target Spot"))
+        models.delete_virtual_farm(novo)
+        self.assertEqual(models.fito_indices(novo, "Target Spot"), [])
+
+    def test_modelo_incompleto_vira_erro(self):
+        m = models.fito_modelos("Target Spot", so_ativos=True)[0]
+        models.fito_atualizar_modelo(m["id"], {"molhamento_min_h": None}, por="teste")
+        try:
+            webapp._fito_rodada(tipo="manual", completo=True, disparado_por="teste")
+            p = models.fito_processamentos(1)[0]
+            self.assertEqual(p["situacao"], "com_erros")
+            self.assertIn("falta molhamento_min_h", " ".join(p["erros"]))
+        finally:
+            models.fito_atualizar_modelo(m["id"], {"molhamento_min_h": m["molhamento_min_h"]}, por="teste")

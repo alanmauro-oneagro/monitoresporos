@@ -2,7 +2,7 @@
 
 > Documento de análise e proposta. **Nenhum código, tabela ou dado foi alterado.**
 > Data da análise: 09/12/2026, branch `main`.
-> **Andamento:** E1 (fundação) e E2 (pressão de inóculo) aprovadas e entregues em 09/12/2026 — ver a seção 6.
+> **Andamento:** E1 (fundação), E2 (pressão de inóculo) e E3 (eventos + IIH) aprovadas e entregues em 09/12/2026 — ver a seção 6.
 > As afirmações sobre o sistema atual vêm do código e dos arquivos do repositório. O que não pôde ser confirmado está marcado como **⚠ PENDÊNCIA**.
 
 ---
@@ -629,6 +629,26 @@ Cada etapa vai para o QAP, é validada e só então vai para produção. Nenhuma
   - A "concentração do dia" é a mesma leitura que o site já usa: a mais recente do dia, ou a maior quando uma veio de doença fundida. O desenho dizia "máximo do dia". A diferença só aparece nos poucos dias com duas leituras (17 de 2.107 na mancha-alvo).
   - Tendência = média de 3 dias comparada com a de 7 dias: 20% acima ou abaixo, e pelo menos 1 esporo/m³ de diferença.
   - Cada linha guarda também os limiares de Atenção e Perigo do dia.
+
+**E3 entregue (09/12/2026):**
+- Tabelas `fito_evento_infeccao` e `fito_indice_diario` (IIH) e módulos `eventos.py` e `indices.py`, calculados na mesma rodada diária (depois do inóculo).
+- Evento = horas favoráveis **seguidas** (mesma regra de hora favorável de `calc_risco_diario_pct`, com os parâmetros do modelo), com pelo menos `molhamento_min_h`. Interrupção de até `tolerancia_interrupcao_h` não quebra o evento, e as horas da interrupção não contam na duração. Hora sem clima conta como interrupção.
+- Eventos observados e previstos: evento que passa da hora atual é "previsto" e é refeito a cada rodada.
+- Horas do ponto principal; as que faltam (previsão, quando o principal é estação) vêm da reserva.
+- Severidade = duração ÷ mínimo × fator de temperatura (1 na faixa ótima, caindo até 0,5 na mínima/máxima; sem faixa ótima = 1), com teto de 3.
+- IIH:
+  - Soma, na janela do modelo (padrão 14 dias), de severidade dos eventos observados que terminaram no dia × pressão de inóculo × decaimento^dias (padrão 0,9).
+  - 100 = 2 eventos completos com pressão 1 no dia (`pesos.iih_referencia`).
+  - Dia sem leitura usa a última pressão dos 7 dias anteriores.
+  - Faixas padrão 25/50/75 (Baixo/Médio/Alto/Muito alto).
+  - Proteção = 0 até a E5.
+  - Todos esses números são provisórios (P4).
+- Tela Master:
+  - coluna IIH na lista de fazendas;
+  - gráfico de IIH × horas favoráveis (120 dias);
+  - eventos dos últimos 30 dias e previstos;
+  - tabela de 14 dias com a "Regra atual" (`calc_risco_diario_pct` nas mesmas horas) e o resumo "dias de 100% com evento / sem evento (horas não seguidas)" — é a comparação pedida no critério de aceite.
+- Falta a revisão agronômica de 2–3 fazendas reais na safra passada. O clima guardado tem no máximo 400 dias, e só os dias desde a 1ª busca de cada ponto.
 
 Ordem de segurança:
 - E1 a E4 só **leem** dados existentes e gravam em tabelas novas, com risco zero para os dados atuais.
