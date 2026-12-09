@@ -1631,7 +1631,7 @@ pra producao sozinha; testar tudo primeiro no QAP (ambiente de teste).
 - **Fase 7 -- carga final**: meta 1.500 simultaneos com p95 < 2 s nas
   telas principais; ajustar replicas/processos.
 
-## Projeto Inteligência Fitossanitária (plano aprovado; E1 feita em 09/12/2026)
+## Projeto Inteligência Fitossanitária (plano aprovado; E1 e E2 feitas em 09/12/2026)
 
 Plano em `PLANO_INTELIGENCIA_FITOSSANITARIA.md` (raiz): motor epidemiologico, pressao de inoculo, eventos
 favoraveis, IIH, IRF, aplicacoes estruturadas, protecao, alertas e relatorio semanal; 1a doenca mancha-alvo
@@ -1654,7 +1654,18 @@ a atual), Processamento ("🔄 Processar agora" / "Refazer todo o histórico", `
 `estado_atualizacao("fito")`, ultimas 10 rodadas) e Clima diario por fazenda ("ver dias": 14 dias + previsao com a
 coluna "Confere" -- refaz a conta com as horas guardadas). Cascatas: `fito_site_clima` no renomear/apagar fazenda
 virtual; `fito_modelo_doenca` no fundir/juntar/excluir doenca. Nada disso aparece pro cliente nem muda relatorio.
-Teste `tests.test_inteligencia`. Proxima: E2 (pressao de inoculo), so' com aprovacao.
+Teste `tests.test_inteligencia`.
+**E2 -- pressao de inoculo** (aprovada pelo Alan, 09/12/2026): tabela `fito_inoculo_diario` (PK fazenda, doenca, dia:
+concentracao, media_3d/7d, pressao = esporos / limiar de Perigo limitada a 1, tendencia subindo/estavel/caindo = media de
+3 d x 7 d com 20% e >= 1 esporo/m3, status_bioscout = `data_reader.compute_status`, origem leitura/idw/sem_leitura,
+dias_sem_leitura, limiares do dia) feita por `inteligencia/inoculo.py` na MESMA rodada diaria, depois do clima
+(`processamento.rodar(..., fontes_inoculo=)` -> `app._fito_fontes_inoculo`: doencas com modelo ativo, fazenda real =
+leituras dela pelo `build_disease_concentration_lookup` das leituras completas -- a mesma leitura do dia que o site usa;
+estimada = `virtual_farms.interpolar_serie_diaria` com as reais no raio). De 01/10/2025 (`INICIO_HISTORICO`) ate' hoje;
+a serie e' refeita inteira em memoria, mas grava so' os ultimos 15 dias (tudo na 1a vez ou no "Refazer todo o
+historico"). Tela: coluna "Inóculo" na lista de fazendas e, no "ver dias", grafico Chart.js (pressao, esporos, media 7 d)
++ tabela dos 14 dias com "Confere" (refaz com as leituras de agora). Cascatas: renomear/apagar fazenda virtual,
+fundir/juntar/excluir doenca. Proxima: E3 (eventos + IIH), so' com aprovacao.
 
 ## Notas / historico arquivado
 

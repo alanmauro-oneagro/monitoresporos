@@ -2,7 +2,7 @@
 
 > Documento de análise e proposta. **Nenhum código, tabela ou dado foi alterado.**
 > Data da análise: 09/12/2026, branch `main`.
-> **Andamento:** E1 (fundação) aprovada e entregue em 09/12/2026 — ver a seção 6.
+> **Andamento:** E1 (fundação) e E2 (pressão de inóculo) aprovadas e entregues em 09/12/2026 — ver a seção 6.
 > As afirmações sobre o sistema atual vêm do código e dos arquivos do repositório. O que não pôde ser confirmado está marcado como **⚠ PENDÊNCIA**.
 
 ---
@@ -619,6 +619,16 @@ Cada etapa vai para o QAP, é validada e só então vai para produção. Nenhuma
 - Diferenças em relação ao desenho:
   - O clima diário guarda agregados neutros (temperatura, UR, horas com UR ≥ 90%, chuva). As horas favoráveis por modelo ficam para a E3, junto com os eventos.
   - A ligação fazenda → ponto ganhou a tabela `fito_site_clima`, com ponto principal e reserva.
+
+**E2 entregue (09/12/2026):**
+- Tabela `fito_inoculo_diario` e módulo `webapp/inteligencia/inoculo.py`, calculados na mesma rodada diária (depois do clima).
+- Uma linha por fazenda, doença com modelo ativo e dia, de 01/10/2025 até hoje.
+- Fazenda real: a leitura do dia do BioScout. Fazenda estimada: o IDW dia a dia da aba Gráficos.
+- Tela Master: gráfico de pressão × tempo e tabela dos últimos 14 dias com a conferência "Confere".
+- Diferenças em relação ao desenho:
+  - A "concentração do dia" é a mesma leitura que o site já usa: a mais recente do dia, ou a maior quando uma veio de doença fundida. O desenho dizia "máximo do dia". A diferença só aparece nos poucos dias com duas leituras (17 de 2.107 na mancha-alvo).
+  - Tendência = média de 3 dias comparada com a de 7 dias: 20% acima ou abaixo, e pelo menos 1 esporo/m³ de diferença.
+  - Cada linha guarda também os limiares de Atenção e Perigo do dia.
 
 Ordem de segurança:
 - E1 a E4 só **leem** dados existentes e gravam em tabelas novas, com risco zero para os dados atuais.

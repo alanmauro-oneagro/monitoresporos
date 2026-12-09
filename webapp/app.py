@@ -53,7 +53,7 @@ import whatsapp
 import whatsapp_cloud_api
 import whatsapp_umbler
 import weather_forecast
-from inteligencia import clima_diario as fito_clima, modelos as fito_modelos, processamento as fito_proc
+from inteligencia import clima_diario as fito_clima, inoculo as fito_inoculo, modelos as fito_modelos, processamento as fito_proc
 import inmet_stations
 import virtual_farms
 import cotacao
@@ -2433,6 +2433,26 @@ def _fito_resolver():
     return ligacoes, pontos
 
 
+def _fito_fontes_inoculo():
+    """Fazendas e doencas da pressao de inoculo: fazenda real = None (as leituras dela); estimada = as fazendas
+    reais no raio (o mesmo IDW da aba Graficos). Sempre as leituras completas (sem o corte por usuario)."""
+    virtuais = {v["site_name"]: v for v in models.get_all_virtual_farms()}
+    coords = data_reader.read_site_coordinates()
+    fazendas = {}
+    for site in _fito_fazendas():
+        vf = virtuais.get(site)
+        if not vf:
+            fazendas[site] = None
+        elif vf.get("lat") is not None and vf.get("lon") is not None:
+            fazendas[site] = virtual_farms.estacoes_no_raio(vf["lat"], vf["lon"], vf.get("raio_km") or 0, coords)
+    return {
+        "doencas": sorted({m["doenca_en"] for m in models.fito_modelos(so_ativos=True)}),
+        "fazendas": fazendas,
+        "lookup": data_reader.build_disease_concentration_lookup(data_reader._todas_leituras()),
+        "hoje": _hoje_cuiaba().isoformat(),
+    }
+
+
 def _fito_buscar_bioscout():
     """Busca do BioScout antes do processamento (antes so' acontecia quando alguem abria uma tela). Espera
     terminar; devolve o erro da busca ou None."""
@@ -2454,7 +2474,7 @@ def _fito_rodada(tipo="diario", completo=False, disparado_por=None, buscar_biosc
             erro = _fito_buscar_bioscout()
             extra["bioscout"] = erro or "ok"
         proc = fito_proc.rodar(_fito_resolver, tipo=tipo, completo=completo, disparado_por=disparado_por,
-                               extra=extra)
+                               extra=extra, fontes_inoculo=_fito_fontes_inoculo)
         if proc and tipo == "diario":
             models.set_setting("fito_ultimo_dia", _agora_cuiaba_dt().strftime("%Y-%m-%d"))
         return proc
@@ -3863,8 +3883,8 @@ def _contexto_mapa():
 @login_required
 @master_required
 def inteligencia():
-    """Inteligência Fitossanitária, etapa E1 (modo sombra, so' Master): modelos de doenca, processamento diario e
-    clima diario por fazenda, com a conferencia contra as horas guardadas."""
+    """Inteligência Fitossanitária (modo sombra, so' Master): modelos de doenca, processamento diario, clima
+    diario (E1) e pressao de inoculo (E2) por fazenda, cada um com a conferencia contra os dados de agora."""
     traducoes = models.get_all_disease_translations()
     ativos = models.fito_modelos(so_ativos=True)
     for m in ativos:
@@ -3872,15 +3892,20 @@ def inteligencia():
         m["nome_cientifico"] = (traducoes.get(m["doenca_en"]) or {}).get("nome_cientifico")
         m["anteriores"] = [v for v in models.fito_modelos(m["doenca_en"]) if v["id"] != m["id"]]
     ligacoes, pontos, resumo = models.fito_site_clima(), models.fito_pontos_clima(), models.fito_resumo_clima()
+    resumo_inoculo = models.fito_resumo_inoculo()
+    for site, _doenca in resumo_inoculo:
+        ligacoes.setdefault(site, {"site_name": site, "ponto_principal": None, "ponto_reserva": None})
     fazendas = sorted(ligacoes.values(), key=lambda l: _nome_exibicao(l["site_name"]).lower())
     for l in fazendas:
         l["nome"] = _nome_exibicao(l["site_name"])
-        l["ponto"] = pontos.get(l["ponto_principal"]) or {"chave": l["ponto_principal"]}
+        l["ponto"] = (pontos.get(l["ponto_principal"]) or {"chave": l["ponto_principal"]}) if l["ponto_principal"] else None
         l["resumo"] = resumo.get(l["ponto_principal"]) or {}
         l["reserva"] = pontos.get(l["ponto_reserva"]) if l["ponto_reserva"] else None
+        l["inoculo"] = [dict(resumo_inoculo[(l["site_name"], m["doenca_en"])], nome_pt=m["nome_pt"])
+                        for m in ativos if (l["site_name"], m["doenca_en"]) in resumo_inoculo]
     escolhida = next((l for l in fazendas if l["site_name"] == request.args.get("fazenda")), None)
-    dias = []
-    if escolhida:
+    dias, inoculo = [], []
+    if escolhida and escolhida["ponto"]:
         ponto = escolhida["ponto"]
         inicio = (_hoje_cuiaba() - timedelta(days=14)).isoformat()
         dias = models.fito_clima_diario(ponto["chave"], inicio=inicio)
@@ -3896,10 +3921,36 @@ def inteligencia():
             for d in dias:
                 agora = fito_clima.agregar_dia(por_dia.get(d["data"], []))
                 d["confere"] = None if agora is None else all(agora[c] == d[c] for c in campos)
+    if escolhida and escolhida["inoculo"]:
+        # Conferencia do inoculo: refaz a serie com as leituras de agora (CSV do BioScout / IDW) e compara.
+        fontes = _fito_fontes_inoculo()
+        site = escolhida["site_name"]
+        inicio = (_hoje_cuiaba() - timedelta(days=13)).isoformat()
+        for m in ativos:
+            gravado = models.fito_inoculo(site, m["doenca_en"])
+            if not gravado:
+                continue
+            refeito = {}
+            if site in fontes["fazendas"]:
+                refeito = {l["data"]: l for l in fito_inoculo.calcular(
+                    site, m["doenca_en"], fontes["fazendas"][site], fontes["lookup"], fontes["hoje"])}
+            campos = ("concentracao", "media_3d", "media_7d", "pressao", "tendencia", "status_bioscout", "origem")
+            recentes = [dict(d) for d in gravado if d["data"] >= inicio]
+            for d in recentes:
+                r = refeito.get(d["data"])
+                d["confere"] = None if r is None else all(r[c] == d[c] for c in campos)
+            inoculo.append({
+                "doenca_en": m["doenca_en"], "nome_pt": m["nome_pt"], "dias": recentes,
+                "grafico": {"datas": [d["data"] for d in gravado], "pressao": [d["pressao"] for d in gravado],
+                            "media_7d": [d["media_7d"] for d in gravado],
+                            "conc": [d["concentracao"] for d in gravado],
+                            "perigo": next((d["limiar_perigo"] for d in reversed(gravado) if d["limiar_perigo"]), None),
+                            "atencao": next((d["limiar_atencao"] for d in reversed(gravado) if d["limiar_atencao"]), None)},
+            })
     return render_template(
         "inteligencia.html", modelos=ativos, grupos=fito_modelos.GRUPOS, rotulos={c[0]: c for c in fito_modelos.CAMPOS},
         culturas=models.get_culturas_ativas(), processamentos=models.fito_processamentos(10), fazendas=fazendas,
-        escolhida=escolhida, dias=dias, hoje=_hoje_cuiaba().isoformat(), hora_fito=HORA_FITO,
+        escolhida=escolhida, dias=dias, inoculo=inoculo, hoje=_hoje_cuiaba().isoformat(), hora_fito=HORA_FITO,
         ultimo_dia=models.get_setting("fito_ultimo_dia"),
     )
 
