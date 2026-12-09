@@ -1631,6 +1631,13 @@ pra producao sozinha; testar tudo primeiro no QAP (ambiente de teste).
 - **Fase 7 -- carga final**: meta 1.500 simultaneos com p95 < 2 s nas
   telas principais; ajustar replicas/processos.
 
+## Projeto Inteligência Fitossanitária (proposta, 09/12/2026)
+
+Analise e plano em `PLANO_INTELIGENCIA_FITOSSANITARIA.md` (raiz): motor epidemiologico, pressao de inoculo, eventos
+favoraveis, IIH, IRF, aplicacoes estruturadas, protecao, alertas e relatorio semanal; 1a doenca mancha-alvo
+(*Corynespora cassiicola*). **Nada implementado** -- aguardando o Alan validar a arquitetura, responder as pendencias
+P1-P10 e aprovar a etapa E1. Nao comecar codigo sem essa aprovacao.
+
 ## Notas / historico arquivado
 
 Arquivos de memoria antigos (ligados a uma conta/sessao anterior) ficavam em
