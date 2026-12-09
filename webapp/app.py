@@ -53,6 +53,7 @@ import whatsapp
 import whatsapp_cloud_api
 import whatsapp_umbler
 import weather_forecast
+from inteligencia import clima_diario as fito_clima, modelos as fito_modelos, processamento as fito_proc
 import inmet_stations
 import virtual_farms
 import cotacao
@@ -2387,6 +2388,102 @@ def _google_drive_agendado():
     _google_drive_em_segundo_plano()
 
 
+# --- Inteligencia Fitossanitaria, etapa E1 (aprovada pelo Alan, 09/12/2026; PLANO_INTELIGENCIA_FITOSSANITARIA.md) ---
+HORA_FITO = 5  # Cuiaba: depois da leitura de clima das 04:45
+ESPERA_BUSCA_BIOSCOUT_S = 20 * 60
+
+
+def _fito_fazendas():
+    """Fazendas que o motor acompanha: as ativas que existem, menos os pontos so' clima."""
+    clima = {v["site_name"] for v in models.get_all_virtual_farms() if v.get("tipo") == "clima"}
+    return [s["site_name"] for s in models.get_all_sites() if s["site_name"] not in clima]
+
+
+def _fito_resolver():
+    """Ponto de clima de cada fazenda, na mesma ordem de `_completar_clima_horario`: estacao oficial (medido) e,
+    de reserva, a Open-Meteo na coordenada de clima (na "interpolacao das 3", a coordenada da propria fazenda)."""
+    coords_clima, coords_proprias = _weather_coords_all(), None
+    ligacoes, pontos = {}, {}
+    for site in _fito_fazendas():
+        principal = reserva = None
+        estacao = _estacao_oficial_do_site(site)
+        if estacao:
+            cc, codigo = estacao[0], estacao[1]
+            chave = f"estacao:{cc}:{codigo}"
+            pontos.setdefault(chave, {"chave": chave, "tipo": "estacao_oficial", "lat": None, "lon": None,
+                                      "descricao": f"Estação oficial {codigo} ({cc})", "store_tipo": "estacoes",
+                                      "store_chave": f"{cc}:{codigo}", "origem": "medido"})
+            principal = chave
+        latlon = coords_clima.get(site)
+        if latlon and latlon[0] == INTERPOLACAO_SENTINEL:
+            coords_proprias = coords_proprias if coords_proprias is not None else _coords_all()
+            latlon = coords_proprias.get(site)
+        if latlon:
+            sk = weather_forecast.chave_ponto(*latlon)
+            chave = f"om:{sk}"
+            pontos.setdefault(chave, {"chave": chave, "tipo": "open_meteo", "lat": float(latlon[0]),
+                                      "lon": float(latlon[1]), "descricao": f"Open-Meteo {sk.replace(',', ', ')}",
+                                      "store_tipo": "pontos", "store_chave": sk, "origem": "modelo"})
+            if principal:
+                reserva = chave
+            else:
+                principal = chave
+        if principal:
+            ligacoes[site] = (principal, reserva)
+    return ligacoes, pontos
+
+
+def _fito_buscar_bioscout():
+    """Busca do BioScout antes do processamento (antes so' acontecia quando alguem abria uma tela). Espera
+    terminar; devolve o erro da busca ou None."""
+    if not _fetch_configured():
+        return "busca do BioScout não configurada neste ambiente"
+    _start_fetch_if_not_running()
+    limite = time.time() + ESPERA_BUSCA_BIOSCOUT_S
+    while _fetch_state["running"] and time.time() < limite:
+        time.sleep(5)
+    if _fetch_state["running"]:
+        return "busca do BioScout ainda rodando depois de 20 min"
+    return _fetch_state.get("last_error")
+
+
+def _fito_rodada(tipo="diario", completo=False, disparado_por=None, buscar_bioscout=False):
+    with app.app_context():
+        extra = {}
+        if buscar_bioscout:
+            erro = _fito_buscar_bioscout()
+            extra["bioscout"] = erro or "ok"
+        proc = fito_proc.rodar(_fito_resolver, tipo=tipo, completo=completo, disparado_por=disparado_por,
+                               extra=extra)
+        if proc and tipo == "diario":
+            models.set_setting("fito_ultimo_dia", _agora_cuiaba_dt().strftime("%Y-%m-%d"))
+        return proc
+
+
+def _fito_agendado():
+    """No loop do agendador: a partir das 5:00 de Cuiaba, uma vez por dia (busca BioScout + clima diario).
+    Falha tenta de novo no maximo a cada 30 min."""
+    agora = _agora_cuiaba_dt()
+    if (agora.hour < HORA_FITO or models.get_setting("fito_ultimo_dia") == agora.strftime("%Y-%m-%d")
+            or fito_proc.estado()["rodando"]):
+        return
+    tentativa = models.get_setting("fito_tentativa")
+    if tentativa:
+        try:
+            if agora.replace(tzinfo=None) - datetime.fromisoformat(tentativa).replace(tzinfo=None) < timedelta(minutes=30):
+                return
+        except ValueError:
+            pass
+    models.set_setting("fito_tentativa", agora.isoformat())
+
+    def rodar():
+        try:
+            _fito_rodada(disparado_por="agendador", buscar_bioscout=True)
+        except Exception as exc:
+            print(f"[inteligencia] processamento diario falhou: {exc}")
+    threading.Thread(target=rodar, daemon=True).start()
+
+
 def _whatsapp_scheduler_loop():
     """Roda a cada minuto, o dia inteiro -- o horario de cada envio
     (relatorio texto/PDF e NDVI agendado) agora e' individual por
@@ -2435,6 +2532,10 @@ def _whatsapp_scheduler_loop():
                 pass
             try:
                 _google_drive_agendado()
+            except Exception:
+                pass
+            try:
+                _fito_agendado()
             except Exception:
                 pass
         time.sleep(60)
@@ -3024,6 +3125,8 @@ def estado_atualizacao(qual):
             else:
                 pct = 2
         return {"rodando": st["baixando"], "pct": pct}
+    if qual == "fito":
+        return fito_proc.estado()
     if qual == "anatel":
         info = sinal_celular.info()
         p = info.get("progresso") or {}
@@ -3035,7 +3138,7 @@ def estado_atualizacao(qual):
 @app.route("/atualizacao/<qual>/status")
 @login_required
 def atualizacao_status(qual):
-    if qual not in ("bioscout", "agrofit", "anatel"):
+    if qual not in ("bioscout", "agrofit", "anatel", "fito"):
         abort(404)
     return jsonify(estado_atualizacao(qual))
 
@@ -3754,6 +3857,98 @@ def _contexto_mapa():
         active_country_codes_mapa=active_country_codes_mapa,
         **_country_map_context(),
     )
+
+
+@app.route("/inteligencia")
+@login_required
+@master_required
+def inteligencia():
+    """Inteligência Fitossanitária, etapa E1 (modo sombra, so' Master): modelos de doenca, processamento diario e
+    clima diario por fazenda, com a conferencia contra as horas guardadas."""
+    traducoes = models.get_all_disease_translations()
+    ativos = models.fito_modelos(so_ativos=True)
+    for m in ativos:
+        m["nome_pt"] = (traducoes.get(m["doenca_en"]) or {}).get("nome_pt") or m["doenca_en"]
+        m["nome_cientifico"] = (traducoes.get(m["doenca_en"]) or {}).get("nome_cientifico")
+        m["anteriores"] = [v for v in models.fito_modelos(m["doenca_en"]) if v["id"] != m["id"]]
+    ligacoes, pontos, resumo = models.fito_site_clima(), models.fito_pontos_clima(), models.fito_resumo_clima()
+    fazendas = sorted(ligacoes.values(), key=lambda l: _nome_exibicao(l["site_name"]).lower())
+    for l in fazendas:
+        l["nome"] = _nome_exibicao(l["site_name"])
+        l["ponto"] = pontos.get(l["ponto_principal"]) or {"chave": l["ponto_principal"]}
+        l["resumo"] = resumo.get(l["ponto_principal"]) or {}
+        l["reserva"] = pontos.get(l["ponto_reserva"]) if l["ponto_reserva"] else None
+    escolhida = next((l for l in fazendas if l["site_name"] == request.args.get("fazenda")), None)
+    dias = []
+    if escolhida:
+        ponto = escolhida["ponto"]
+        inicio = (_hoje_cuiaba() - timedelta(days=14)).isoformat()
+        dias = models.fito_clima_diario(ponto["chave"], inicio=inicio)
+        # Conferencia: refaz a conta com as horas guardadas agora e compara com o que foi gravado.
+        if ponto.get("tipo"):
+            store_tipo = "estacoes" if ponto["tipo"] == "estacao_oficial" else "pontos"
+            store_chave = ponto["chave"].split(":", 1)[1]
+            horas, _hoje, _f = weather_forecast.horas_guardadas(store_tipo, store_chave)
+            por_dia = {}
+            for t, v in horas.items():
+                por_dia.setdefault(t[:10], []).append(v)
+            campos = ("temp_media", "temp_min", "temp_max", "ur_media", "horas_ur90", "chuva_mm", "horas_validas")
+            for d in dias:
+                agora = fito_clima.agregar_dia(por_dia.get(d["data"], []))
+                d["confere"] = None if agora is None else all(agora[c] == d[c] for c in campos)
+    return render_template(
+        "inteligencia.html", modelos=ativos, grupos=fito_modelos.GRUPOS, rotulos={c[0]: c for c in fito_modelos.CAMPOS},
+        culturas=models.get_culturas_ativas(), processamentos=models.fito_processamentos(10), fazendas=fazendas,
+        escolhida=escolhida, dias=dias, hoje=_hoje_cuiaba().isoformat(), hora_fito=HORA_FITO,
+        ultimo_dia=models.get_setting("fito_ultimo_dia"),
+    )
+
+
+@app.route("/inteligencia/modelo/<int:modelo_id>", methods=["POST"])
+@login_required
+@master_required
+def inteligencia_modelo_salvar(modelo_id):
+    modelo = models.fito_modelo(modelo_id)
+    if not modelo:
+        abort(404)
+    campos, erro = fito_modelos.ler_formulario(request.form, set(models.get_culturas_ativas()), atual=modelo)
+    if erro:
+        return _save_response(erro, "inteligencia", ok=False)
+    models.fito_atualizar_modelo(modelo_id, campos, por=current_user.username)
+    return _save_response("Modelo salvo.", "inteligencia")
+
+
+@app.route("/inteligencia/modelo/<int:modelo_id>/nova-versao", methods=["POST"])
+@login_required
+@master_required
+def inteligencia_modelo_nova_versao(modelo_id):
+    if not models.fito_nova_versao(modelo_id, por=current_user.username):
+        abort(404)
+    flash("Nova versão criada. As anteriores ficam guardadas.", "success")
+    return redirect(url_for("inteligencia"))
+
+
+@app.route("/inteligencia/processar", methods=["POST"])
+@login_required
+@master_required
+def inteligencia_processar():
+    """"Processar agora" (Master): refaz o clima diario na hora, em segundo plano. `completo=1` refaz todo o
+    historico guardado (senao os ultimos 15 dias + previsao)."""
+    if fito_proc.estado()["rodando"]:
+        return jsonify(ok=True)
+    completo = request.args.get("completo") == "1"
+    quem = current_user.username
+
+    def rodar():
+        try:
+            _fito_rodada(tipo="manual", completo=completo, disparado_por=quem)
+        except Exception as exc:
+            print(f"[inteligencia] processamento manual falhou: {exc}")
+    threading.Thread(target=rodar, daemon=True).start()
+    if request.headers.get("X-Progresso") == "1":
+        return jsonify(ok=True)
+    flash("Processamento iniciado.", "success")
+    return redirect(url_for("inteligencia"))
 
 
 @app.route("/mapa-1")
@@ -9790,6 +9985,7 @@ MENU_CONFIG = [
     ("exportar", "Gerenciar Exportações", "admin_exportar", "master"),
     ("ocultas", "Gerenciar Fazendas Ocultas", "fazendas_ocultas", "master"),
     ("whatsapp", "Recuperação de senha", "admin_whatsapp", "master"),
+    ("inteligencia", "Inteligência Fitossanitária", "inteligencia", "master"),
 ]
 _ORDEM_MENU_KEY = "ordem_menu_config"
 

@@ -2,6 +2,7 @@
 
 > Documento de análise e proposta. **Nenhum código, tabela ou dado foi alterado.**
 > Data da análise: 09/12/2026, branch `main`.
+> **Andamento:** E1 (fundação) aprovada e entregue em 09/12/2026 — ver a seção 6.
 > As afirmações sobre o sistema atual vêm do código e dos arquivos do repositório. O que não pôde ser confirmado está marcado como **⚠ PENDÊNCIA**.
 
 ---
@@ -610,6 +611,14 @@ Cada etapa vai para o QAP, é validada e só então vai para produção. Nenhuma
 | **E7** | Relatório semanal | `fito_relatorio_semanal`; PDF/TXT no modelo atual; envio ao Drive pela regra do plano; recurso de plano novo (ex.: `inteligencia_fito`) | E4–E6 | Relatório de fazenda de teste aprovado pelo Alan; gerado no dia/hora corretos no QAP; nada muda nos relatórios diários atuais |
 | **E8** | Publicação controlada | Modo `publicado` por modelo; índices nas telas do cliente (Recomendações/app) conforme plano; opcional: alimentar `_nivel_acao` | E7 + validação de campo | Aprovação explícita do Alan; período de sombra concluído com resultados documentados |
 | **E9** | 2ª doença (prova de extensibilidade) | Novo registro em `fito_modelo_doenca` (sugestão: ferrugem-asiática, *Phakopsora*, já lida pelo BioScout) **sem mudar código do motor** | E8 | Ativada só com cadastro e validação; motor e telas sem alteração |
+
+**E1 entregue (09/12/2026):**
+- Pacote `webapp/inteligencia/` e as 5 tabelas `fito_*` (modelo, ponto de clima, ligação fazenda → ponto, clima diário, log).
+- Mancha-alvo em modo sombra (versão 1) e tela Master "Inteligência Fitossanitária".
+- Rodada diária às 5:00: busca o BioScout e depois monta o clima diário.
+- Diferenças em relação ao desenho:
+  - O clima diário guarda agregados neutros (temperatura, UR, horas com UR ≥ 90%, chuva). As horas favoráveis por modelo ficam para a E3, junto com os eventos.
+  - A ligação fazenda → ponto ganhou a tabela `fito_site_clima`, com ponto principal e reserva.
 
 Ordem de segurança:
 - E1 a E4 só **leem** dados existentes e gravam em tabelas novas, com risco zero para os dados atuais.
