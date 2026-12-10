@@ -5224,7 +5224,13 @@ FITO_CAMPOS_NUMERICOS = (
     "temp_min", "temp_otima_min", "temp_otima_max", "temp_max", "ur_min", "chuva_molha_mm",
     "molhamento_min_h", "tolerancia_interrupcao_h", "janela_iih_dias", "decaimento_iih",
     "residual_padrao_dias", "chuva_lavagem_mm", "pressao_sem_monitoramento",
+    "residual_biologico_dias", "lavagem_horas", "lavagem_corte",
 )
+# Protecao do fungicida (E5, regra do Alan, 10/12/2026; provisoria ate' a validacao agronomica -- P4): 14 dias de
+# residual pro quimico e pro biologico, caindo de 100% a 0; chuva de 50 mm ou mais nas 96 h depois da aplicacao corta
+# 30% da protecao que sobra.
+FITO_PROTECAO_PADRAO = {"residual_padrao_dias": 14, "residual_biologico_dias": 14, "chuva_lavagem_mm": 50,
+                        "lavagem_horas": 96, "lavagem_corte": 0.3}
 FITO_CAMPOS_TEXTO = ("culturas", "fonte_cientifica", "observacao")
 FITO_DOENCA_INICIAL = "Target Spot"  # mancha-alvo (Corynespora cassiicola)
 
@@ -5405,6 +5411,15 @@ def _criar_tabelas_fito(conn):
         conn.execute("ALTER TABLE fito_modelo_doenca ADD COLUMN pressao_sem_monitoramento REAL DEFAULT 1")
     except sqlite3.OperationalError:
         pass
+    for coluna in ("residual_biologico_dias REAL", "lavagem_horas REAL", "lavagem_corte REAL"):
+        try:
+            conn.execute(f"ALTER TABLE fito_modelo_doenca ADD COLUMN {coluna}")
+        except sqlite3.OperationalError:
+            pass
+    try:
+        conn.execute("ALTER TABLE fito_previsao_diaria ADD COLUMN protecao REAL")
+    except sqlite3.OperationalError:
+        pass
 
 
 def _semear_modelos_fito(conn):
@@ -5432,6 +5447,11 @@ def _semear_modelos_fito(conn):
              "Pendente P4 do plano: referência bibliográfica e validação agronômica.",
              _agora_cuiaba(), "sistema"))
     conn.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('fito_modelos_semeados', '1')")
+    if not conn.execute("SELECT 1 FROM app_settings WHERE key = 'fito_protecao_padrao_v1'").fetchone():
+        # E5: os modelos que ja' existiam ganham a regra de protecao do Alan nos campos vazios (uma vez).
+        for campo, valor in FITO_PROTECAO_PADRAO.items():
+            conn.execute(f"UPDATE fito_modelo_doenca SET {campo} = ? WHERE {campo} IS NULL", (valor,))
+        conn.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('fito_protecao_padrao_v1', '1')")
 
 
 def _fito_modelo_dict(row):
@@ -5533,9 +5553,10 @@ def fito_sincronizar_doencas(cadastro):
             conn.execute(
                 "INSERT INTO fito_modelo_doenca (doenca_en, versao, ativo, modo, culturas, chuva_molha_mm,"
                 " tolerancia_interrupcao_h, agua_livre_inibe, janela_iih_dias, pressao_sem_monitoramento,"
-                " segue_cadastro, fonte_cientifica, observacao, criado_em, criado_por)"
-                " VALUES (?, 1, 1, 'sombra', '[]', 0.2, 0, 0, 14, 1, 1, ?, ?, ?, 'sistema')",
-                (doenca_en, fonte, "Pendente P4 do plano: referência bibliográfica e validação agronômica.", agora))
+                f" segue_cadastro, fonte_cientifica, observacao, criado_em, criado_por, {', '.join(FITO_PROTECAO_PADRAO)})"
+                f" VALUES (?, 1, 1, 'sombra', '[]', 0.2, 0, 0, 14, 1, 1, ?, ?, ?, 'sistema'{', ?' * len(FITO_PROTECAO_PADRAO)})",
+                (doenca_en, fonte, "Pendente P4 do plano: referência bibliográfica e validação agronômica.", agora,
+                 *FITO_PROTECAO_PADRAO.values()))
             criados += 1
             continue
         atual = ativos.get(doenca_en)
@@ -5830,7 +5851,8 @@ def fito_painel_fazenda(site_name, eventos_desde):
 
 _FITO_PREVISAO_COLUNAS = ("site_name", "doenca_en", "data_rodada", "data_alvo", "modelo_id", "dias_a_frente",
                           "favorabilidade", "irf", "irf_faixa", "horas_clima", "horas_favoraveis", "horas_so_chuva",
-                          "severidade", "chuva_mm", "chuva_prob", "confianca", "pressao", "protegido", "calculado_em")
+                          "severidade", "chuva_mm", "chuva_prob", "confianca", "pressao", "protegido", "protecao",
+                          "calculado_em")
 
 
 def fito_gravar_previsao(linhas):

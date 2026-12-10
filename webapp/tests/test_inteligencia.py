@@ -951,3 +951,99 @@ class InteligenciaDadosAnaliseTest(unittest.TestCase):
         html = c.get(f"/inteligencia?fazenda={self.site}&doenca={self.DOENCA}").get_data(as_text=True)
         self.assertIn('id="analise"', html)
         self.assertIn("Comparação com o campo", html)
+
+
+class InteligenciaE5Test(unittest.TestCase):
+    """E5 (aprovada pelo Alan em 10/12/2026): aplicacoes lidas de Manejos (a tela nao muda) e protecao do fungicida
+    no IIH/IRF -- 14 dias de residual (quimico e biologico), chuva >= 50 mm em 96 h corta 30%."""
+    setUpClass = InteligenciaE1Test.__dict__["setUpClass"]
+    setUp = InteligenciaE1Test.setUp
+    _logado = InteligenciaE1Test._logado
+    DOENCA = "Zzz Protecao Fito"
+
+    def tearDown(self):
+        conn = models.get_db()
+        for tabela in ("fito_indice_diario", "fito_evento_infeccao", "fito_previsao_diaria", "fito_inoculo_diario",
+                       "fito_modelo_doenca"):
+            conn.execute(f"DELETE FROM {tabela} WHERE doenca_en = ?", (self.DOENCA,))
+        conn.execute("DELETE FROM disease_translations WHERE display_name_en = ?", (self.DOENCA,))
+        conn.execute("DELETE FROM farm_aplicacoes WHERE site_name = ?", (self.site,))
+        conn.execute("DELETE FROM farm_plantio WHERE site_name = ?", (self.site,))
+        conn.commit()
+        conn.close()
+        InteligenciaE1Test.tearDown(self)
+
+    def test_converte_as_aplicacoes_de_manejos(self):
+        from inteligencia import aplicacoes
+        plantio = {"safra1": [{"data_plantio": "2026-10-01", "talhao": "Talhão 1"},
+                              {"data_plantio": "05/10/2026", "talhao": "T2"}],
+                   "safra2": [{"data_plantio": "2027-02-01", "talhao": ""}]}
+        apl = {"safra1": [
+            {"data_aplicacao": "17/11/2026", "talhao": "", "fungicidas_quimicos": "Fox", "fungicidas_biologicos": ""},
+            {"data_aplicacao": "25DAP", "talhao": "talhao 1", "fungicidas_quimicos": "", "fungicidas_biologicos": "Serenade"},
+            {"data_aplicacao": "30 DAP", "talhao": "", "fungicidas_quimicos": "Fox", "fungicidas_biologicos": ""},
+            {"data_aplicacao": "R1", "talhao": "T2", "fungicidas_quimicos": "Fox", "fungicidas_biologicos": ""},
+            {"data_aplicacao": "20/11/2026", "talhao": "T2", "fungicidas_quimicos": "", "fungicidas_biologicos": ""},
+            {"data_aplicacao": "", "talhao": "", "fungicidas_quimicos": "", "fungicidas_biologicos": ""}],
+            "safra2": [{"data_aplicacao": "DAP 10", "talhao": "", "fungicidas_quimicos": "A\nB", "fungicidas_biologicos": "C"}]}
+        convertidas, falhas = aplicacoes.converter(apl, plantio)
+        self.assertEqual([(a["data"], a["tipos"], a["dap"]) for a in convertidas], [
+            ("2026-10-26", ["biologico"], 25), ("2026-11-17", ["quimico"], None),
+            ("2027-02-11", ["quimico", "biologico"], 10)])
+        self.assertEqual(convertidas[-1]["quimicos"], "A, B")
+        self.assertEqual(sorted(f["origem_texto"] for f in falhas), ["20/11/2026", "30 DAP", "R1"])
+        motivos = {f["origem_texto"]: f["motivo"] for f in falhas}
+        self.assertIn("mais de uma data de plantio", motivos["30 DAP"])
+        self.assertIn("data não reconhecida", motivos["R1"])
+        self.assertIn("sem fungicida", motivos["20/11/2026"])
+
+    def test_protecao_cai_e_chuva_corta(self):
+        from inteligencia import protecao
+        modelo = dict(models.FITO_PROTECAO_PADRAO)
+        apl = [{"data": "2026-01-01", "tipos": ["quimico"]}]
+        p = protecao.por_dia(apl, modelo, {})
+        self.assertEqual((p["2026-01-01"]["protecao"], p["2026-01-08"]["protecao"]), (1.0, 0.5))
+        self.assertNotIn("2026-01-15", p)
+        self.assertEqual(len(p), 14)
+        chuva = {f"2026-01-02T{h:02d}:00": [25, 90, 30.0, 0] for h in (8, 9)}  # 60 mm um dia depois
+        p = protecao.por_dia(apl, modelo, chuva)
+        self.assertEqual((p["2026-01-01"]["protecao"], p["2026-01-02"]["lavada"]), (1.0, True))
+        self.assertAlmostEqual(p["2026-01-08"]["protecao"], 0.35)
+        tarde = {"2026-01-06T12:00": [25, 90, 80.0, 0]}  # passou das 96 h
+        self.assertFalse(protecao.por_dia(apl, modelo, tarde)["2026-01-06"]["lavada"])
+        bio = protecao.por_dia([{"data": "2026-01-01", "tipos": ["biologico"]}],
+                               dict(modelo, residual_biologico_dias=7), {})
+        self.assertEqual(len(bio), 7)
+
+    def test_protecao_entra_no_iih_e_no_irf(self):
+        conn = models.get_db()
+        conn.execute("INSERT INTO disease_translations (display_name_en, nome_pt, nome_cientifico, germ_temp_min,"
+                     " germ_temp_max, germ_ur_min, germ_molhamento_horas) VALUES (?, 'Zzz Proteção', 'Zzz sp.', 15, 45,"
+                     " 85, 3)", (self.DOENCA,))
+        conn.commit()
+        conn.close()
+        webapp._fito_rodada(tipo="manual", completo=True, disparado_por="teste")
+        modelo = models.fito_modelos(self.DOENCA, so_ativos=True)[0]
+        self.assertEqual((modelo["residual_padrao_dias"], modelo["chuva_lavagem_mm"], modelo["lavagem_horas"],
+                          modelo["lavagem_corte"]), (14, 50, 96, 0.3))
+        hoje = self.hoje.isoformat()
+        antes = {d["data"]: d for d in models.fito_indices(self.site, self.DOENCA)}
+        self.assertGreater(antes[hoje]["iih"], 0)
+        previsto_antes = sum(p["irf"] for p in models.fito_previsao(self.site, self.DOENCA))
+        self.assertGreater(previsto_antes, 0)
+        ontem = (self.hoje - timedelta(days=2)).strftime("%d/%m/%Y")
+        models.set_farm_aplicacoes(self.site, "safra1", [(ontem, "T1", "Zzz Fungicida", ""), ("R3", "", "Zzz", "")])
+        webapp._fito_rodada(tipo="manual", completo=True, disparado_por="teste")
+        depois = {d["data"]: d for d in models.fito_indices(self.site, self.DOENCA)}
+        self.assertAlmostEqual(depois[hoje]["protecao"], round(1 - 2 / 14, 3))
+        self.assertLess(depois[hoje]["iih"], antes[hoje]["iih"])
+        previsao = models.fito_previsao(self.site, self.DOENCA)
+        self.assertTrue(all(p["protecao"] > 0 and p["protegido"] == 1 for p in previsao))
+        self.assertLess(sum(p["irf"] for p in previsao), previsto_antes)
+        resumo = models.fito_processamentos(1)[0]["resumo"]
+        self.assertEqual((resumo["aplicacoes"], resumo["aplicacoes_sem_data"]), (1, 1))
+        html = self._logado(models.MASTER_PRINCIPAL).get(
+            f"/inteligencia?fazenda={self.site}&doenca={self.DOENCA}").get_data(as_text=True)
+        self.assertIn('id="aplicacoes"', html)
+        self.assertIn('id="aplicacoes-sem-data"', html)
+        self.assertIn("Zzz Fungicida", html)
