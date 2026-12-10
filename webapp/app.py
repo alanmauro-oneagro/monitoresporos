@@ -2407,10 +2407,17 @@ def _fito_fazendas():
     return [s["site_name"] for s in models.get_all_sites() if s["site_name"] not in clima and no_brasil(s["site_name"])]
 
 
+# Oidio nao precisa de agua na folha (agua livre ate' atrapalha): no motor, "horas de molhamento" vira horas
+# seguidas de umidade alta (UR >= a minima, sem chuva). Provisorio, pendencia P4 (pedido do Alan, 10/12/2026).
+FITO_HORAS_UR_SEM_MOLHAMENTO = 6
+_FITO_CAMPOS_GERM = ("temp_min", "temp_max", "ur_min", "molhamento_min_h")
+
+
 def _fito_doencas_brasil():
     """Doencas do grupo "Brasil" de Doenças e Culturas (pedido do Alan, 10/12/2026: todas tem os indices) com a
     germinacao e as culturas de la': {doenca_en: {temp_min, temp_max, ur_min, molhamento_min_h, agua_livre_inibe,
-    culturas}}."""
+    culturas, origem, busca}}. Campo em branco la' vem da pesquisa do site (`_buscar_germinacao`); oidio sem horas
+    de molhamento usa `FITO_HORAS_UR_SEM_MOLHAMENTO`."""
     info = models.get_all_disease_info()
     pais_da_doenca, _ordem = _pais_de_cada_doenca(info, models.get_doenca_paises())
     nome_brasil = _chave_alfabetica(countries.get_country("BR")["nome"])
@@ -2422,12 +2429,10 @@ def _fito_doencas_brasil():
         campos = {"temp_min": d.get("germ_temp_min"), "temp_max": d.get("germ_temp_max"),
                   "ur_min": d.get("germ_ur_min"), "molhamento_min_h": d.get("germ_molhamento_horas"),
                   "agua_livre_inibe": d.get("germ_agua_livre_inibe"), "culturas": sorted(culturas.get(en, ())),
-                  "origem": "cadastro"}
-        faltando = [k for k in ("temp_min", "temp_max", "ur_min", "molhamento_min_h") if campos[k] is None]
+                  "origem": "cadastro", "busca": None}
+        faltando = [k for k in _FITO_CAMPOS_GERM if campos[k] is None]
         if faltando:
-            # Germinacao em branco em Doenças e Culturas: a pesquisa do site pelo nome cientifico (a mesma do botao
-            # "Buscar pelo nome científico" e do modelo da mancha-alvo na E1); sem pesquisa, fica faltando.
-            _chave, pesquisa = _pesquisa_germinacao_por_cientifico(d.get("nome_cientifico"))
+            busca, pesquisa = _buscar_germinacao(dict(d, display_name_en=en))
             if pesquisa:
                 de_pesquisa = {"temp_min": pesquisa["temp_min"], "temp_max": pesquisa["temp_max"],
                                "ur_min": pesquisa["ur_min"], "molhamento_min_h": pesquisa["molhamento_horas"]}
@@ -2435,11 +2440,17 @@ def _fito_doencas_brasil():
                     campos[k] = de_pesquisa[k]
                 if len(faltando) == 4:
                     campos["agua_livre_inibe"] = pesquisa["agua_livre_inibe"]
-                campos["origem"] = "pesquisa"
+                campos["origem"], campos["busca"] = "pesquisa", busca
             elif len(faltando) == 4:
                 campos["agua_livre_inibe"] = None
+        if campos["molhamento_min_h"] is None and campos["agua_livre_inibe"]:
+            campos["molhamento_min_h"] = FITO_HORAS_UR_SEM_MOLHAMENTO
+            campos["horas_ur"] = True
         resultado[en] = campos
     return resultado
+
+
+models.fito_definir_fonte_cadastro(_fito_doencas_brasil)
 
 
 def _fito_sincronizar_modelos():
@@ -2528,6 +2539,9 @@ def _fito_rodada(tipo="diario", completo=False, disparado_por=None, buscar_biosc
         doencas = _fito_sincronizar_modelos()
         proc = fito_proc.rodar(_fito_resolver, tipo=tipo, completo=completo, disparado_por=disparado_por,
                                extra=extra, fontes_inoculo=lambda: _fito_fontes_inoculo(doencas), doencas=doencas)
+        if proc:
+            models.fito_limpar_previsoes(
+                (_hoje_cuiaba() - timedelta(days=models.FITO_PREVISAO_DIAS_DETALHE)).isoformat())
         if proc and tipo == "diario":
             models.set_setting("fito_ultimo_dia", _agora_cuiaba_dt().strftime("%Y-%m-%d"))
         return proc
@@ -4137,12 +4151,51 @@ def inteligencia_modelo_salvar(modelo_id):
     if erro:
         return _save_response(erro, "inteligencia", ok=False)
     campos["segue_cadastro"] = fito_modelos.segue_cadastro(campos, modelo)
+    if campos["segue_cadastro"]:
+        # Seguindo Doenças e Culturas, as condicoes de la' nao sao copiadas pro modelo (lidas na hora).
+        for c in fito_modelos.CAMPOS_CADASTRO:
+            campos.pop(c, None)
     models.fito_atualizar_modelo(modelo_id, campos, por=current_user.username)
     if campos["segue_cadastro"] and not modelo.get("segue_cadastro"):
         # Voltou a seguir Doenças e Culturas: copia de la' na hora e recarrega pra mostrar os valores.
         _fito_sincronizar_modelos()
         return _save_response("Modelo voltou a seguir Doenças e Culturas.", "inteligencia", extra={"reload": True})
     return _save_response("Modelo salvo.", "inteligencia")
+
+
+@app.route("/inteligencia/buscar-faltantes", methods=["POST"])
+@login_required
+@master_required
+def inteligencia_buscar_faltantes():
+    """Botao "Buscar dados faltantes" (pedido do Alan, 10/12/2026): pra cada doenca do Brasil com germinacao em
+    branco em Doenças e Culturas, procura na pesquisa do site (`_buscar_germinacao`) e grava SO' nos campos vazios.
+    O que nada acha fica na lista "Precisa de validação do agrônomo"."""
+    info = models.get_all_disease_info()
+    gravadas = []
+    for en in _fito_doencas_brasil():
+        d = info.get(en) or {}
+        atuais = {"temp_min": d.get("germ_temp_min"), "temp_max": d.get("germ_temp_max"),
+                  "ur_min": d.get("germ_ur_min"), "molhamento_horas": d.get("germ_molhamento_horas")}
+        vazios = [k for k, v in atuais.items() if v is None]
+        if not vazios:
+            continue
+        busca, pesquisa = _buscar_germinacao(dict(d, display_name_en=en))
+        if not pesquisa:
+            continue
+        novos = {k: pesquisa[k] for k in vazios if pesquisa.get(k) is not None}
+        if not novos:
+            continue
+        atuais.update(novos)
+        inibe = pesquisa["agua_livre_inibe"] if len(vazios) == 4 else d.get("germ_agua_livre_inibe")
+        models.save_disease_germ_limits(en, atuais["temp_min"], atuais["temp_max"], atuais["ur_min"],
+                                        atuais["molhamento_horas"], inibe)
+        gravadas.append(f"{d.get('nome_pt') or en} ({busca})")
+    _fito_sincronizar_modelos()
+    if gravadas:
+        flash(f"Gravado em Doenças e Culturas: {'; '.join(gravadas)}.", "success")
+    else:
+        flash("Nenhum dado novo encontrado: o que falta está na lista \"Precisa de validação do agrônomo\".", "info")
+    return redirect(url_for("inteligencia"))
 
 
 @app.route("/inteligencia/modelo/<int:modelo_id>/nova-versao", methods=["POST"])
@@ -6987,6 +7040,24 @@ _PESQUISA_GERMINACAO = {
     "pseudocercospora": _G(20, 30, 90, 12),
 }
 _PALAVRAS_IGNORADAS_CIENTIFICO = {"spp", "sp", "and", "e", "var", "f", "complex", "complexo"}
+# Nome comum (pt ou en, minusculo e sem acento) -> chave da pesquisa, pra doenca cujo nome cientifico nao diz o fungo
+# (ex.: "Two Celled Spore", que o BioScout manda pra septoria). Pedido do Alan, 10/12/2026.
+_APELIDOS_GERMINACAO = {
+    "septoriose": "septoria", "mancha parda": "septoria", "brown spot": "septoria", "two celled spore": "septoria",
+    "oidio": "erysiphe", "powdery mildew": "erysiphe", "mancha alvo": "corynespora", "target spot": "corynespora",
+    "ferrugem asiatica": "phakopsora", "soybean rust": "phakopsora", "ferrugem polissora": "puccinia polysora",
+    "ferrugem comum": "puccinia sorghi", "ferrugem": "puccinia", "rust": "puccinia",
+    "antracnose": "colletotrichum", "anthracnose": "colletotrichum", "mofo branco": "sclerotinia",
+    "white mould": "sclerotinia", "white mold": "sclerotinia", "mofo cinzento": "botrytis", "grey mould": "botrytis",
+    "gray mold": "botrytis", "mancha purpura": "cercospora", "purple seed stain": "cercospora",
+    "crestamento": "cercospora", "cercosporiose": "cercospora", "ramulariose": "ramularia",
+    "mancha de ramularia": "ramularia", "brusone": "pyricularia", "giberela": "gibberella", "requeima": "phytophthora infestans",
+    "late blight": "phytophthora infestans", "mildio": "peronospora", "downy mildew": "peronospora",
+    "helmintosporiose": "exserohilum", "mancha branca": "phaeosphaeria", "podridao seca": "fusarium",
+    "dry rot": "fusarium", "sigatoka": "mycosphaerella", "mela": "rhizoctonia", "vassoura de bruxa": "moniliophthora",
+    "moniliase": "moniliophthora", "mancha de alternaria": "alternaria", "pinta preta": "alternaria",
+    "mancha alvo do algodao": "corynespora",
+}
 
 
 def _culturas_sugeridas_agrofit(nome_cientifico):
@@ -7012,6 +7083,25 @@ def _pesquisa_germinacao_por_cientifico(nome_cientifico):
     for palavra in palavras:
         if palavra in _PESQUISA_GERMINACAO:
             return palavra, _PESQUISA_GERMINACAO[palavra]
+    return None, None
+
+
+def _buscar_germinacao(info):
+    """(de onde veio, dados) da pesquisa de germinacao tentando, nesta ordem, o nome cientifico, o nome em ingles,
+    o nome em portugues e os apelidos comuns dos tres (pedido do Alan, 10/12/2026); (None, None) se nada acha."""
+    nomes = [("nome científico", info.get("nome_cientifico")), ("nome em inglês", info.get("display_name_en")),
+             ("nome", info.get("nome_pt"))]
+    for rotulo, nome in nomes:
+        chave, dados = _pesquisa_germinacao_por_cientifico(nome)
+        if dados:
+            return f"{rotulo} \"{nome}\" → {chave}", dados
+    for rotulo, nome in nomes:
+        texto = " ".join(re.findall(r"[a-z]+", unicodedata.normalize("NFKD", nome or "").encode("ascii", "ignore")
+                                    .decode().lower()))
+        for apelido in sorted(_APELIDOS_GERMINACAO, key=len, reverse=True):
+            if re.search(rf"\b{apelido}\b", texto):
+                chave = _APELIDOS_GERMINACAO[apelido]
+                return f"{rotulo} \"{nome}\" → {chave}", _PESQUISA_GERMINACAO[chave]
     return None, None
 
 

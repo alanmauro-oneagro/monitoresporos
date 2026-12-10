@@ -27,6 +27,17 @@
     <div class="card-body">
         <h6 class="mb-2">Modelos de doença — todas as doenças do Brasil</h6>
         <p class="small text-muted mb-2">Cada doença do grupo Brasil em <a href="{{ url_for('admin_doencas') }}">Doenças e Culturas</a> tem um modelo, criado sozinho com a germinação e as culturas de lá. Enquanto "Seguir Doenças e Culturas" estiver marcado, o que mudar lá muda aqui; mudar temperatura, umidade, molhamento ou culturas aqui deixa o modelo independente. Doença com dado faltando não é calculada até completar. Parâmetros provisórios até a validação agronômica (pendência P4 do plano). "Nova versão" guarda a atual e abre uma cópia para mudar.</p>
+        <form method="post" action="{{ url_for('inteligencia_buscar_faltantes') }}" class="d-flex flex-wrap align-items-center gap-2 mb-2">
+            <button type="submit" class="btn btn-sm btn-outline-primary">🔎 Buscar dados faltantes</button>
+            <span class="small text-muted">Procura a germinação que está em branco pelo nome científico, em inglês, em português e pelos nomes comuns, e grava nos campos vazios de Doenças e Culturas (nunca troca o que foi digitado).</span>
+        </form>
+        {% set sem_dados = modelos | selectattr('falta') | list %}
+        {% if sem_dados %}
+        <div class="alert alert-warning py-2 px-2 small mb-2" id="validacao-agronomo">
+            <strong>Precisa de validação do agrônomo</strong> — nenhuma fonte do site tem estes dados; preencha em <a href="{{ url_for('admin_doencas') }}">Doenças e Culturas</a>:
+            <ul class="mb-0 ps-3">{% for m in sem_dados %}<li>{{ m.nome_pt }}{% if m.nome_cientifico %} (<em>{{ m.nome_cientifico }}</em>){% endif %}: {{ m.falta | join(', ') }}</li>{% endfor %}</ul>
+        </div>
+        {% endif %}
         {% for g in grupos_modelos %}
         <details class="border-top pt-2 mt-2 grupo-modelos">
             <summary>
@@ -47,6 +58,9 @@
                 {% if not m.monitorada %}<span class="badge bg-light text-dark border" title="O BioScout nunca leu esporos desta doença: o IIH usa a pressão assumida do modelo">sem esporos no BioScout</span>{% endif %}
                 {% if m.falta %}<span class="badge bg-danger text-wrap text-start">⚠ falta: {{ m.falta | join(', ') }}</span>{% endif %}
             </summary>
+            {% if m.segue_cadastro and (m.busca_cadastro or m.horas_ur) %}
+            <div class="small text-muted mt-1">{% if m.busca_cadastro %}Germinação em branco em Doenças e Culturas: veio da pesquisa do site ({{ m.busca_cadastro }}).{% endif %}{% if m.horas_ur %} Sem água na folha (oídio): molhamento = {{ '%g' % m.molhamento_min_h }} h seguidas de umidade alta, sem chuva (provisório, P4).{% endif %}</div>
+            {% endif %}
             {% if m.falta %}
             <div class="alert alert-warning py-1 px-2 small mt-2 mb-0">Sem {{ m.falta | join(', ') }} a doença não é calculada. {% if m.segue_cadastro %}Complete a germinação em <a href="{{ url_for('admin_doencas') }}">Doenças e Culturas</a> (vem para cá sozinha) ou digite aqui.{% else %}Digite aqui.{% endif %}</div>
             {% endif %}

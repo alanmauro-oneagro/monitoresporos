@@ -1699,6 +1699,18 @@ na tela (`fito_modelos.segue_cadastro`) solta; marcar de novo copia na hora (`re
 `indices.pressao_assumida`). Tela: modelos por cultura (recolhidos), colunas "IIH alto"/"IRF alto" e, por fazenda,
 painel com todas as doencas (`_fito_painel`, `models.fito_painel_fazenda`, mais urgente primeiro) + detalhe de uma
 (`?doenca=`). Testes: `setUpClass` marca `fito_ultimo_dia` (a rodada automatica do agendador pegava a trava no meio).
+**Dados faltantes + base sem duplicacao** (pedido do Alan, 10/12/2026): `app._buscar_germinacao` procura a germinacao em
+branco pelo nome cientifico, em ingles, em portugues e pelos apelidos (`_APELIDOS_GERMINACAO`: "Two Celled Spore"/
+"Septoriose" -> septoria, "Oídio" -> erysiphe...); botao "🔎 Buscar dados faltantes" (`inteligencia_buscar_faltantes`,
+Master) grava SO' nos campos vazios de Doenças e Culturas; sem nada = caixa "Precisa de validação do agrônomo"
+(`#validacao-agronomo`). Oidio (agua livre inibe, sem molhamento): no motor = `FITO_HORAS_UR_SEM_MOLHAMENTO` (6) h de
+UR alta sem chuva (nao grava em Doenças e Culturas). **Germinacao sem copia**: modelo ATIVO com `segue_cadastro` nao
+guarda temp/UR/molhamento/agua livre/culturas -- `models._fito_com_cadastro` le na hora (fonte registrada com
+`models.fito_definir_fonte_cadastro(_fito_doencas_brasil)`); o sync apaga da linha o que o cadastro tem (gravado so'
+vale onde o cadastro esta' em branco); salvar outro campo na tela nao copia; ajustar deixa de seguir e grava tudo; "Nova
+versao" materializa a versao antiga. **Previsoes > 30 dias** (`FITO_PREVISAO_DIAS_DETALHE`) viram resumo em
+`fito_acerto_resumo` (sem PK; somado no `fito_acerto_previsoes`) e o detalhe sai a cada rodada (`fito_limpar_previsoes`);
+cascatas de fazenda/doenca incluem a tabela nova.
 Proxima: E5 (aplicacoes + protecao; depende da decisao de E0), so' com aprovacao.
 
 ## Notas / historico arquivado
