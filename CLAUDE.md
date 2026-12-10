@@ -1754,7 +1754,10 @@ visto/resolvido na mao que piora (`nivel` > `nivel_visto`: faixa do IRF/IIH, sta
 reabre; refazer o mesmo dia e' seguro. Rodada (`processamento.rodar_alertas`, depois dos indices): do ultimo dia avaliado
 (setting `fito_alertas_ate`) ate' o ultimo dia com indices; 1a vez / "Refazer todo o histórico" apaga a lista e simula 30
 dias. Tela: cartao `#alertas` no topo (filtros Abertos e vistos / Resolvidos / Todos; Visto/Resolver/Abrir por fetch,
-`inteligencia_alerta_marcar`), coluna Alertas na lista de fazendas e `#alertas-fazenda`. Cascatas de fazenda/doenca incluem
+`inteligencia_alerta_marcar`; **agrupados por cliente** -- pedido do Alan, 10/12/2026: uma caixa "👤 <cliente>" por
+cliente da fazenda, `_cliente_drive_da_fazenda` = grupo economico > dono > usuario ligado > "Sem cliente", com N fazenda(s)
+e os contadores; aberta se tem alerta aberto; mais abertos primeiro, "Sem cliente" no fim -- `_fito_alertas_por_cliente`;
+o filtro esconde a caixa sem alerta), coluna Alertas na lista de fazendas e `#alertas-fazenda`. Cascatas de fazenda/doenca incluem
 `fito_alerta`. Teste `InteligenciaE6Test`.
 **Graficos 14 + 5 na Inteligência** (pedido do Alan, 10/12/2026: a caixa "Clima diário, pressão de inóculo, IIH e IRF
 por fazenda" era so' tabela): fazenda escolhida = bloco `#graficos-fito` no modelo da aba Gráficos -- seletor da doenca
