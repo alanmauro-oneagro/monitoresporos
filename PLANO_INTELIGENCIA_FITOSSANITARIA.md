@@ -2,7 +2,7 @@
 
 > Documento de análise e proposta. **Nenhum código, tabela ou dado foi alterado.**
 > Data da análise: 09/12/2026, branch `main`.
-> **Andamento:** E1 (fundação), E2 (pressão de inóculo) e E3 (eventos + IIH) aprovadas e entregues em 09/12/2026 — ver a seção 6.
+> **Andamento:** E1 (fundação), E2 (pressão de inóculo), E3 (eventos + IIH) e E4 (IRF + previsão de 5 dias) aprovadas e entregues em 09-10/12/2026 — ver a seção 6.
 > As afirmações sobre o sistema atual vêm do código e dos arquivos do repositório. O que não pôde ser confirmado está marcado como **⚠ PENDÊNCIA**.
 
 ---
@@ -649,6 +649,23 @@ Cada etapa vai para o QAP, é validada e só então vai para produção. Nenhuma
   - eventos dos últimos 30 dias e previstos;
   - tabela de 14 dias com a "Regra atual" (`calc_risco_diario_pct` nas mesmas horas) e o resumo "dias de 100% com evento / sem evento (horas não seguidas)" — é a comparação pedida no critério de aceite.
 - Falta a revisão agronômica de 2–3 fazendas reais na safra passada. O clima guardado tem no máximo 400 dias, e só os dias desde a 1ª busca de cada ponto.
+
+**E4 entregue (10/12/2026):**
+- Tabela `fito_previsao_diaria` (uma linha por fazenda × doença × dia da rodada × dia alvo; as rodadas antigas ficam para comparar) e módulo `irf.py`, na mesma rodada diária.
+- O IRF do dia vai para `fito_indice_diario.irf`/`irf_faixa`.
+- Fórmula, para d+1 a d+5:
+  - `irf_dia = 100 × favorabilidade × pressão de hoje × (1 − proteção) × confiança`.
+  - Favorabilidade = soma das severidades dos eventos **previstos** que terminam no dia, com teto 1.
+  - Pressão de hoje = a mesma do IIH.
+  - Proteção = 0 até a E5.
+  - Confiança = 1,0 / 0,9 / 0,8 / 0,7 / 0,6 pela distância. As horas favoráveis **só por causa da chuva** (UR abaixo do mínimo) valem a probabilidade de chover no dia.
+  - IRF = o maior dos 5 dias. Faixas padrão 25/50/75.
+  - Todos esses números são provisórios (P4).
+- A probabilidade de chuva vem da que já fica guardada (`weather_forecast.prob_chuva_guardada`), sem consulta nova.
+- Tela Master:
+  - selo do IRF;
+  - quadro de 5 dias (horas favoráveis, evento previsto, chuva, probabilidade, confiança, favorabilidade, IRF);
+  - tabela "Acerto das previsões": por faixa do IRF previsto, quantos dias tiveram evento observado, desta fazenda e de todas. É a comparação do critério de aceite, a olhar depois de 2–3 semanas em sombra.
 
 Ordem de segurança:
 - E1 a E4 só **leem** dados existentes e gravam em tabelas novas, com risco zero para os dados atuais.

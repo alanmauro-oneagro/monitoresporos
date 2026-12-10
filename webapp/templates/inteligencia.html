@@ -17,7 +17,7 @@
 
 <h4 class="mb-1">Inteligência Fitossanitária</h4>
 <div class="mb-3">
-    <span class="badge bg-secondary">Etapas 1 a 3 · modo sombra</span>
+    <span class="badge bg-secondary">Etapas 1 a 4 · modo sombra</span>
     <span class="small text-muted ms-1">Só o Master vê. Nada daqui aparece para os clientes nem muda os relatórios atuais.</span>
 </div>
 
@@ -107,11 +107,11 @@
                 {{ botao_atualizar("fito", url_for('inteligencia_processar', completo=1), "Refazer todo o histórico", "btn btn-sm btn-outline-secondary") }}
             </div>
         </div>
-        <p class="small text-muted mb-2">Todo dia a partir das {{ hora_fito }}:00 (Cuiabá): busca os esporos no BioScout, monta o clima diário de cada fazenda com as horas já guardadas (nenhuma consulta nova à Open-Meteo) calcula a pressão de inóculo de cada doença com modelo ativo e, com as horas de clima, os eventos favoráveis à infecção e o IIH. Depois de mudar um modelo, use "Refazer todo o histórico".{% if ultimo_dia %} Última rodada automática: {{ ultimo_dia[8:10] }}/{{ ultimo_dia[5:7] }}.{% endif %}</p>
+        <p class="small text-muted mb-2">Todo dia a partir das {{ hora_fito }}:00 (Cuiabá): busca os esporos no BioScout, monta o clima diário de cada fazenda com as horas já guardadas (nenhuma consulta nova à Open-Meteo) calcula a pressão de inóculo de cada doença com modelo ativo e, com as horas de clima, os eventos favoráveis à infecção, o IIH e o IRF dos próximos 5 dias. Depois de mudar um modelo, use "Refazer todo o histórico".{% if ultimo_dia %} Última rodada automática: {{ ultimo_dia[8:10] }}/{{ ultimo_dia[5:7] }}.{% endif %}</p>
         {% if processamentos %}
         <div class="table-responsive">
             <table class="table table-sm align-middle mb-0 fito-tabela">
-                <thead><tr><th>Início</th><th>Tipo</th><th>Situação</th><th>Fazendas</th><th>Pontos</th><th>Dias gravados</th><th>Inóculo</th><th>Eventos / IIH</th><th>BioScout</th><th>Quem</th></tr></thead>
+                <thead><tr><th>Início</th><th>Tipo</th><th>Situação</th><th>Fazendas</th><th>Pontos</th><th>Dias gravados</th><th>Inóculo</th><th>Eventos / IIH / IRF</th><th>BioScout</th><th>Quem</th></tr></thead>
                 <tbody>
                 {% for p in processamentos %}
                 <tr>
@@ -127,7 +127,7 @@
                     <td>{{ p.resumo.pontos if p.resumo else '-' }}{% if p.resumo and p.resumo.sem_dados %} <span class="text-muted" title="{{ p.resumo.sem_dados | join('\n') }}">({{ p.resumo.sem_dados | length }} sem dados)</span>{% endif %}</td>
                     <td>{{ p.resumo.dias_gravados if p.resumo else '-' }}</td>
                     <td>{% if p.resumo and p.resumo.inoculo_dias is defined %}{{ p.resumo.inoculo_dias }} dia(s) · {{ p.resumo.inoculo_series }} série(s){% else %}-{% endif %}</td>
-                    <td>{% if p.resumo and p.resumo.indice_dias is defined %}{{ p.resumo.eventos }} evento(s) · {{ p.resumo.indice_dias }} dia(s){% else %}-{% endif %}</td>
+                    <td>{% if p.resumo and p.resumo.indice_dias is defined %}{{ p.resumo.eventos }} evento(s) · {{ p.resumo.indice_dias }} dia(s){% if p.resumo.previsao_dias is defined %} · {{ p.resumo.previsao_dias }} previsão(ões){% endif %}{% else %}-{% endif %}</td>
                     <td>{{ (p.resumo.bioscout if p.resumo and p.resumo.bioscout else '-') | truncate(40) }}</td>
                     <td>{{ p.disparado_por or '-' }}</td>
                 </tr>
@@ -145,11 +145,11 @@
 {# ---------------- Clima diário ---------------- #}
 <div class="card shadow-sm mb-3 fito-card" id="clima-diario">
     <div class="card-body">
-        <h6 class="mb-2">Clima diário, pressão de inóculo e IIH por fazenda</h6>
+        <h6 class="mb-2">Clima diário, pressão de inóculo, IIH e IRF por fazenda</h6>
         {% if fazendas %}
         <div class="table-responsive">
             <table class="table table-sm align-middle mb-0 fito-tabela">
-                <thead><tr><th>Fazenda</th><th>Clima de</th><th>Dias</th><th>Período</th><th>Último observado</th><th>Inóculo</th><th>IIH</th><th></th></tr></thead>
+                <thead><tr><th>Fazenda</th><th>Clima de</th><th>Dias</th><th>Período</th><th>Último observado</th><th>Inóculo</th><th>IIH / IRF</th><th></th></tr></thead>
                 <tbody>
                 {% for f in fazendas %}
                 <tr class="{{ 'selecionada' if escolhida and escolhida.site_name == f.site_name else '' }}">
@@ -159,7 +159,7 @@
                     <td>{% if f.resumo.primeiro %}{{ f.resumo.primeiro[8:10] }}/{{ f.resumo.primeiro[5:7] }}/{{ f.resumo.primeiro[2:4] }} – {{ f.resumo.ultimo[8:10] }}/{{ f.resumo.ultimo[5:7] }}/{{ f.resumo.ultimo[2:4] }}{% else %}-{% endif %}</td>
                     <td>{% if f.resumo.ultimo_observado %}{{ f.resumo.ultimo_observado[8:10] }}/{{ f.resumo.ultimo_observado[5:7] }}{% else %}-{% endif %}</td>
                     <td>{% for i in f.inoculo %}<div class="text-nowrap">{{ i.nome_pt }}: {{ i.leituras }} leitura(s){% if i.ultima_leitura %}, última {{ i.ultima_leitura[8:10] }}/{{ i.ultima_leitura[5:7] }}{% endif %}</div>{% else %}<span class="text-muted">-</span>{% endfor %}</td>
-                    <td>{% for i in f.indices %}<div class="text-nowrap">{{ i.nome_pt }}: {{ '%.0f' % i.iih if i.iih is not none else '-' }} ({{ i.iih_faixa or '-' }}) · {{ i.eventos }} evento(s)</div>{% else %}<span class="text-muted">-</span>{% endfor %}</td>
+                    <td>{% for i in f.indices %}<div class="text-nowrap">{{ i.nome_pt }}: IIH {{ '%.0f' % i.iih if i.iih is not none else '-' }} ({{ i.iih_faixa or '-' }}) · IRF {{ '%.0f' % i.irf if i.irf is not none else '-' }} ({{ i.irf_faixa or '-' }}) · {{ i.eventos }} evento(s)</div>{% else %}<span class="text-muted">-</span>{% endfor %}</td>
                     <td><a href="{{ url_for('inteligencia', fazenda=f.site_name) }}#clima-diario">ver dias</a></td>
                 </tr>
                 {% endfor %}
@@ -278,6 +278,47 @@
                     <td>{{ '%.0f' % d.iih if d.iih is not none else '-' }}</td>
                     <td>{{ d.iih_faixa or '-' }}</td>
                     <td class="small text-muted">{{ d.qualidade.horas or 0 }} h{% if d.qualidade.reserva %} ({{ d.qualidade.reserva }} da reserva){% endif %}</td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="fw-semibold small mt-3 mb-1">Risco futuro (IRF) — próximos 5 dias
+            {% if x.hoje.irf is not none %}<span class="badge {{ {'Baixo': 'bg-success', 'Médio': 'bg-warning text-dark', 'Alto': 'bg-danger', 'Muito alto': 'bg-dark'}.get(x.hoje.irf_faixa, 'bg-secondary') }} ms-1">IRF {{ '%.0f' % x.hoje.irf }} · {{ x.hoje.irf_faixa }}</span>{% endif %}
+        </div>
+        <p class="small text-muted mb-1">IRF do dia = favorabilidade (eventos previstos) × pressão de inóculo de hoje{% if x.previsao %} ({{ '%.2f' % x.previsao[0].pressao if x.previsao[0].pressao is not none else 'sem leitura' }}){% endif %} × confiança (cai com a distância do dia; horas que só são favoráveis por causa da chuva valem a probabilidade de chover). IRF = o maior dos 5 dias. Proteção por aplicação entra na etapa 5.</p>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-2 fito-tabela">
+                <thead><tr><th>Dia</th><th>Horas favoráveis</th><th>Evento previsto</th><th>Chuva (mm)</th><th>Prob. chuva</th><th>Confiança</th><th>Favorabilidade</th><th>IRF do dia</th></tr></thead>
+                <tbody>
+                {% for p in x.previsao %}
+                <tr>
+                    <td>{{ p.data_alvo[8:10] }}/{{ p.data_alvo[5:7] }} <span class="text-muted small">(d+{{ p.dias_a_frente }})</span></td>
+                    <td>{{ p.horas_favoraveis }}{% if p.horas_so_chuva %} <span class="text-muted small">({{ p.horas_so_chuva }} só pela chuva)</span>{% endif %}{% if p.horas_clima < 24 %} <span class="text-muted small">· {{ p.horas_clima }} h de previsão</span>{% endif %}</td>
+                    <td>{{ '%.2f' % p.severidade if p.severidade else '-' }}</td>
+                    <td>{{ '%.1f' % p.chuva_mm if p.chuva_mm is not none else '-' }}</td>
+                    <td>{{ '%.0f%%' % p.chuva_prob if p.chuva_prob is not none else '-' }}</td>
+                    <td>{{ '%.2f' % p.confianca }}</td>
+                    <td>{{ '%.0f' % p.favorabilidade }}</td>
+                    <td>{{ '%.0f' % p.irf }} <span class="text-muted small">{{ p.irf_faixa }}</span></td>
+                </tr>
+                {% else %}
+                <tr><td colspan="8" class="text-muted small">Sem previsão gravada.</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="fw-semibold small mt-2 mb-1">Acerto das previsões (dias que já passaram)</div>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0 fito-tabela">
+                <thead><tr><th>IRF previsto</th><th>Desta fazenda</th><th>Todas as fazendas</th></tr></thead>
+                <tbody>
+                {% for a in x.acerto %}
+                <tr>
+                    <td>{{ a.faixa }}</td>
+                    {% for g in (a.desta, a.todas) %}
+                    <td>{% if g.previsoes %}{{ g.com_evento }} de {{ g.previsoes }} tiveram evento ({{ '%.0f' % (100 * g.com_evento / g.previsoes) }}%){% else %}<span class="text-muted">-</span>{% endif %}</td>
+                    {% endfor %}
                 </tr>
                 {% endfor %}
                 </tbody>

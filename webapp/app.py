@@ -3879,6 +3879,18 @@ def _contexto_mapa():
     )
 
 
+def _fito_acerto(site, doenca_en):
+    """Acerto do IRF previsto por faixa (dias ja' passados): desta fazenda e de todas."""
+    hoje = _hoje_cuiaba().isoformat()
+    desta = models.fito_acerto_previsoes(hoje, site, doenca_en)
+    todas = models.fito_acerto_previsoes(hoje, doenca_en=doenca_en)
+    linhas = []
+    for faixa in ("Baixo", "Médio", "Alto", "Muito alto"):
+        d, t = desta.get(faixa) or {"previsoes": 0, "com_evento": 0}, todas.get(faixa) or {"previsoes": 0, "com_evento": 0}
+        linhas.append({"faixa": faixa, "desta": d, "todas": t})
+    return linhas
+
+
 def _fito_tela_eventos(escolhida, ativos, pontos):
     """Eventos e IIH da fazenda escolhida, com a comparacao contra a regra de risco atual (`calc_risco_diario_pct`
     com os parametros do modelo, nas mesmas horas): dia de 100% sem evento = horas favoraveis nao continuas."""
@@ -3917,6 +3929,8 @@ def _fito_tela_eventos(escolhida, ativos, pontos):
             "eventos": [e for e in lista if e["fim"] >= (_hoje_cuiaba() - timedelta(days=30)).isoformat()],
             "total_eventos": sum(1 for e in lista if e["origem"] == "observado"),
             "comparacao": {"dias_100": cem, "com_evento": cem - sem_evento, "sem_evento": sem_evento},
+            "hoje": indices[-1], "previsao": models.fito_previsao(site, m["doenca_en"]),
+            "acerto": _fito_acerto(site, m["doenca_en"]),
             "grafico": {"datas": [d["data"] for d in indices[-120:]], "iih": [d["iih"] for d in indices[-120:]],
                         "horas": [d["horas_favoraveis"] for d in indices[-120:]]},
         })
@@ -3928,7 +3942,7 @@ def _fito_tela_eventos(escolhida, ativos, pontos):
 @master_required
 def inteligencia():
     """Inteligência Fitossanitária (modo sombra, so' Master): modelos de doenca, processamento diario, clima
-    diario (E1), pressao de inoculo (E2) e eventos + IIH (E3) por fazenda, cada um com a conferencia contra os dados de agora."""
+    diario (E1), pressao de inoculo (E2), eventos + IIH (E3) e IRF + previsao de 5 dias (E4) por fazenda, cada um com a conferencia contra os dados de agora."""
     traducoes = models.get_all_disease_translations()
     ativos = models.fito_modelos(so_ativos=True)
     for m in ativos:

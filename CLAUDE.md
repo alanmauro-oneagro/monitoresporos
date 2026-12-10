@@ -1631,7 +1631,7 @@ pra producao sozinha; testar tudo primeiro no QAP (ambiente de teste).
 - **Fase 7 -- carga final**: meta 1.500 simultaneos com p95 < 2 s nas
   telas principais; ajustar replicas/processos.
 
-## Projeto Inteligência Fitossanitária (plano aprovado; E1, E2 e E3 feitas em 09/12/2026)
+## Projeto Inteligência Fitossanitária (plano aprovado; E1 a E3 feitas em 09/12/2026, E4 em 10/12/2026)
 
 Plano em `PLANO_INTELIGENCIA_FITOSSANITARIA.md` (raiz): motor epidemiologico, pressao de inoculo, eventos
 favoraveis, IIH, IRF, aplicacoes estruturadas, protecao, alertas e relatorio semanal; 1a doenca mancha-alvo
@@ -1679,7 +1679,16 @@ que faltam (`processamento._horas_da_fazenda`, `weather_forecast.hora_atual_guar
 ur_min/molhamento_min_h = erro no log. Tela: coluna IIH, grafico IIH x horas favoraveis, eventos dos 30 dias +
 previstos e tabela de 14 dias com "Regra atual" (comparacao: dias de 100% com/sem evento). Mudou o modelo = "Refazer
 todo o histórico". Cascatas iguais as da E2; `init_db` cria as tabelas fito_* antes da migracao de nome dos pontos so'
-clima. Proxima: E4 (IRF + previsao 5 dias), so' com aprovacao.
+clima.
+**E4 -- IRF + previsao de 5 dias** (aprovada pelo Alan, 10/12/2026): `inteligencia/irf.py` (`prever`: d+1..d+5,
+irf_dia = 100 x favorabilidade [soma das severidades dos eventos PREVISTOS que terminam no dia, teto 1] x pressao de
+hoje [a do IIH] x (1 - protecao [0 ate' E5]) x confianca [1,0/0,9/0,8/0,7/0,6 pela distancia; horas favoraveis so'
+pela chuva valem a probabilidade de chover -- `weather_forecast.prob_chuva_guardada`, sem rede]; IRF = maior dos 5,
+faixas `faixas_irf` ou 25/50/75; provisorio, P4). Na rodada (`processamento._rodar_eventos`) grava o IRF no dia de hoje
+de `fito_indice_diario` e a previsao em `fito_previsao_diaria` (PK fazenda, doenca, data_rodada, data_alvo; rodadas
+antigas ficam). Tela: coluna "IIH / IRF", selo do IRF, quadro dos 5 dias e "Acerto das previsões" por faixa
+(`models.fito_acerto_previsoes`: dia alvo ja' passado com evento observado terminando nele -- desta fazenda e de todas).
+Cascatas iguais. Proxima: E5 (aplicacoes + protecao; depende da decisao de E0), so' com aprovacao.
 
 ## Notas / historico arquivado
 
