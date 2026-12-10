@@ -1789,7 +1789,7 @@ def merge_duplicate_disease_translations(canonico_por_atual):
                 ("fungicida_ordem", "doenca"), ("fungicida_registro_bloqueado", "doenca"),
         ("fungicida_nota_doenca", "doenca"), ("fungicida_importado_item", "doenca"), ("fungicida_monitoramento", "doenca"),
         ("fito_modelo_doenca", "doenca_en"), ("fito_inoculo_diario", "doenca_en"),
-        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"), ("fito_previsao_diaria", "doenca_en"), ("fito_acerto_resumo", "doenca_en"),
+        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"), ("fito_previsao_diaria", "doenca_en"), ("fito_acerto_resumo", "doenca_en"), ("fito_registro_campo", "doenca_en"),
             ):
                 if tabela == "fito_modelo_doenca":
                     _fito_modelo_fica_no_destino(conn, sobra, canonico)
@@ -1872,7 +1872,7 @@ def delete_disease_translation(display_name_en):
         ("fungicida_ordem", "doenca"), ("fungicida_registro_bloqueado", "doenca"),
         ("fungicida_nota_doenca", "doenca"), ("fungicida_importado_item", "doenca"), ("fungicida_monitoramento", "doenca"),
         ("fito_modelo_doenca", "doenca_en"), ("fito_inoculo_diario", "doenca_en"),
-        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"), ("fito_previsao_diaria", "doenca_en"), ("fito_acerto_resumo", "doenca_en"),
+        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"), ("fito_previsao_diaria", "doenca_en"), ("fito_acerto_resumo", "doenca_en"), ("fito_registro_campo", "doenca_en"),
     ):
         conn.execute(f"DELETE FROM {tabela} WHERE {coluna} = ?", (display_name_en,))
     conn.execute("DELETE FROM disease_translations WHERE display_name_en = ?", (display_name_en,))
@@ -3091,7 +3091,7 @@ _TABELAS_FUNGICIDA_DOENCA = (
     ("fungicida_registro_bloqueado", "doenca"), ("fungicida_nota_doenca", "doenca"),
     ("fungicida_importado_item", "doenca"), ("fungicida_monitoramento", "doenca"),
     ("fito_modelo_doenca", "doenca_en"), ("fito_inoculo_diario", "doenca_en"),
-        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"), ("fito_previsao_diaria", "doenca_en"), ("fito_acerto_resumo", "doenca_en"),
+        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"), ("fito_previsao_diaria", "doenca_en"), ("fito_acerto_resumo", "doenca_en"), ("fito_registro_campo", "doenca_en"),
 )
 
 
@@ -3615,7 +3615,7 @@ _VIRTUAL_FARM_RENAME_TABLES = (
     "site_country_overrides", "site_climate_notes", "ndvi_agendamento", "ndvi_whatsapp_ativos",
     "whatsapp_schedule_horarios", "site_solo_cache", "cliente_pontos", "planos_fazenda", "fazendas_dados",
     "fito_site_clima", "fito_inoculo_diario", "fito_evento_infeccao", "fito_indice_diario",
-    "fito_previsao_diaria", "fito_acerto_resumo",
+    "fito_previsao_diaria", "fito_acerto_resumo", "fito_registro_campo",
 )
 
 
@@ -3725,6 +3725,7 @@ def delete_virtual_farm(site_name):
     conn.execute("DELETE FROM fito_indice_diario WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM fito_previsao_diaria WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM fito_acerto_resumo WHERE site_name = ?", (site_name,))
+    conn.execute("DELETE FROM fito_registro_campo WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM weather_station_overrides WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM farm_ndvi_area WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM farm_ndvi_car WHERE site_name = ?", (site_name,))
@@ -5330,6 +5331,30 @@ def _criar_tabelas_fito(conn):
             PRIMARY KEY (site_name, doenca_en, data)
         );
 
+        CREATE TABLE IF NOT EXISTS fito_clima_horario (
+            ponto_chave TEXT NOT NULL,
+            data TEXT NOT NULL,
+            horas TEXT NOT NULL,
+            fonte TEXT,
+            buscado_em TEXT,
+            PRIMARY KEY (ponto_chave, data)
+        );
+
+        CREATE TABLE IF NOT EXISTS fito_registro_campo (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            site_name TEXT NOT NULL,
+            doenca_en TEXT NOT NULL,
+            data TEXT NOT NULL,
+            talhao TEXT,
+            presente INTEGER NOT NULL,
+            severidade REAL,
+            estadio TEXT,
+            observacao TEXT,
+            criado_em TEXT,
+            criado_por TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_fito_registro_campo ON fito_registro_campo (site_name, doenca_en, data);
+
         CREATE TABLE IF NOT EXISTS fito_acerto_resumo (
             site_name TEXT NOT NULL,
             doenca_en TEXT NOT NULL,
@@ -5885,6 +5910,143 @@ def fito_limpar_previsoes(antes_de):
     conn.commit()
     conn.close()
     return apagadas
+
+
+def fito_gravar_clima_horario(ponto_chave, horas, fonte):
+    """Clima horario de dias que o arquivo de clima (`open_meteo_diario.json`, 400 dias) nao tem -- buscado na base
+    de arquivo da Open-Meteo pra Inteligencia (10/12/2026). `horas` = {"AAAA-MM-DDTHH:MM": [temp, ur, chuva,
+    vento]}; uma linha por dia. Devolve quantos dias."""
+    por_dia = {}
+    for t, v in horas.items():
+        por_dia.setdefault(t[:10], {})[t[11:13]] = v
+    if not por_dia:
+        return 0
+    agora = _agora_cuiaba()
+    conn = get_db()
+    conn.executemany(
+        "INSERT OR REPLACE INTO fito_clima_horario (ponto_chave, data, horas, fonte, buscado_em) VALUES (?, ?, ?, ?, ?)",
+        [(ponto_chave, dia, json.dumps(h, separators=(",", ":")), fonte, agora) for dia, h in por_dia.items()])
+    conn.commit()
+    conn.close()
+    return len(por_dia)
+
+
+def fito_clima_horario(ponto_chave):
+    """{"AAAA-MM-DDTHH:00": [temp, ur, chuva, vento]} guardado do ponto."""
+    conn = get_db()
+    rows = conn.execute("SELECT data, horas FROM fito_clima_horario WHERE ponto_chave = ?", (ponto_chave,)).fetchall()
+    conn.close()
+    horas = {}
+    for r in rows:
+        for hh, v in json.loads(r["horas"]).items():
+            horas[f"{r['data']}T{hh}:00"] = v
+    return horas
+
+
+def fito_dias_clima_horario():
+    """{ponto_chave: set(dias)} ja' guardados."""
+    conn = get_db()
+    rows = conn.execute("SELECT ponto_chave, data FROM fito_clima_horario").fetchall()
+    conn.close()
+    dias = {}
+    for r in rows:
+        dias.setdefault(r["ponto_chave"], set()).add(r["data"])
+    return dias
+
+
+def fito_criar_registro_campo(site_name, doenca_en, data, presente, talhao=None, severidade=None, estadio=None,
+                              observacao=None, por=None):
+    conn = get_db()
+    cur = conn.execute(
+        "INSERT INTO fito_registro_campo (site_name, doenca_en, data, talhao, presente, severidade, estadio,"
+        " observacao, criado_em, criado_por) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (site_name, doenca_en, data, talhao or None, 1 if presente else 0, severidade, estadio or None,
+         observacao or None, _agora_cuiaba(), por))
+    conn.commit()
+    novo = cur.lastrowid
+    conn.close()
+    return novo
+
+
+def fito_registros_campo(site_name=None, doenca_en=None):
+    sql, args = "SELECT * FROM fito_registro_campo WHERE 1 = 1", []
+    if site_name:
+        sql += " AND site_name = ?"
+        args.append(site_name)
+    if doenca_en:
+        sql += " AND doenca_en = ?"
+        args.append(doenca_en)
+    conn = get_db()
+    rows = conn.execute(sql + " ORDER BY data DESC, id DESC", args).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def fito_registro_campo(registro_id):
+    conn = get_db()
+    row = conn.execute("SELECT * FROM fito_registro_campo WHERE id = ?", (registro_id,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def fito_excluir_registro_campo(registro_id):
+    conn = get_db()
+    conn.execute("DELETE FROM fito_registro_campo WHERE id = ?", (registro_id,))
+    conn.commit()
+    conn.close()
+
+
+def fito_indices_todos(doenca_en=None):
+    """Todas as linhas de `fito_indice_diario` (da doenca, se dada), ordenadas por fazenda e dia."""
+    sql, args = "SELECT * FROM fito_indice_diario", []
+    if doenca_en:
+        sql += " WHERE doenca_en = ?"
+        args.append(doenca_en)
+    conn = get_db()
+    rows = conn.execute(sql + " ORDER BY site_name, doenca_en, data", args).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def fito_inoculo_todos(doenca_en=None):
+    sql, args = "SELECT * FROM fito_inoculo_diario", []
+    if doenca_en:
+        sql += " WHERE doenca_en = ?"
+        args.append(doenca_en)
+    conn = get_db()
+    rows = conn.execute(sql + " ORDER BY site_name, doenca_en, data", args).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def fito_base_analise(doenca_en=None):
+    """Uma linha por fazenda x doenca x dia (indice do motor) com o clima do ponto principal, o inoculo e o
+    registro de campo do dia -- base pra analise fora do site (CSV)."""
+    clima = ", ".join(f"COALESCE(c.{k}, c2.{k}) AS {k}" for k in
+                      ("temp_media", "temp_min", "temp_max", "ur_media", "horas_ur90", "chuva_mm"))
+    sql = ("SELECT i.site_name, i.doenca_en, i.data, COALESCE(c.origem, c2.origem) AS clima_origem, " + clima + ","
+           " o.concentracao, o.media_7d, o.status_bioscout, o.origem AS esporos_origem,"
+           " i.pressao_inoculo, i.horas_favoraveis, i.severidade_dia, i.iih, i.iih_faixa, i.irf, i.irf_faixa,"
+           " (SELECT MAX(r.presente) FROM fito_registro_campo r WHERE r.site_name = i.site_name"
+           "  AND r.doenca_en = i.doenca_en AND r.data = i.data) AS campo_presente,"
+           " (SELECT MAX(r.severidade) FROM fito_registro_campo r WHERE r.site_name = i.site_name"
+           "  AND r.doenca_en = i.doenca_en AND r.data = i.data) AS campo_severidade"
+           " FROM fito_indice_diario i"
+           " LEFT JOIN fito_site_clima s ON s.site_name = i.site_name"
+           " LEFT JOIN fito_clima_diario c ON c.ponto_chave = s.ponto_principal AND c.data = i.data"
+           " LEFT JOIN fito_clima_diario c2 ON c2.ponto_chave = s.ponto_reserva AND c2.data = i.data"
+           " LEFT JOIN fito_inoculo_diario o ON o.site_name = i.site_name AND o.doenca_en = i.doenca_en"
+           " AND o.data = i.data")
+    args = []
+    if doenca_en:
+        sql += " WHERE i.doenca_en = ?"
+        args.append(doenca_en)
+    conn = get_db()
+    cur = conn.execute(sql + " ORDER BY i.site_name, i.doenca_en, i.data", args)
+    colunas = [d[0] for d in cur.description]
+    for row in cur:
+        yield dict(zip(colunas, row))
+    conn.close()
 
 
 def fito_iniciar_processamento(tipo, disparado_por=None):

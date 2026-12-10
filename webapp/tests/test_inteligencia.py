@@ -803,3 +803,151 @@ class InteligenciaDoencasBrasilTest(unittest.TestCase):
             self.assertNotIn(fora, fazendas)
         finally:
             models.delete_virtual_farm(fora)
+
+
+class InteligenciaDadosAnaliseTest(unittest.TestCase):
+    """Clima historico (base de arquivo), registro de campo e analises sem/com campo (pedido do Alan, 10/12/2026)."""
+    setUpClass = InteligenciaE1Test.__dict__["setUpClass"]
+    setUp = InteligenciaE1Test.setUp
+    _logado = InteligenciaE1Test._logado
+    DOENCA = "Zzz Campo Fito"
+
+    def tearDown(self):
+        conn = models.get_db()
+        conn.execute("DELETE FROM fito_clima_horario WHERE ponto_chave = ?", (f"om:{self.chave_om}",))
+        conn.execute("DELETE FROM fito_registro_campo WHERE doenca_en = ?", (self.DOENCA,))
+        conn.execute("DELETE FROM fito_indice_diario WHERE doenca_en = ?", (self.DOENCA,))
+        conn.execute("DELETE FROM fito_inoculo_diario WHERE doenca_en = ?", (self.DOENCA,))
+        conn.execute("DELETE FROM fito_modelo_doenca WHERE doenca_en = ?", (self.DOENCA,))
+        conn.execute("DELETE FROM disease_translations WHERE display_name_en = ?", (self.DOENCA,))
+        conn.commit()
+        conn.close()
+        InteligenciaE1Test.tearDown(self)
+
+    def _doenca(self):
+        conn = models.get_db()
+        conn.execute("INSERT OR IGNORE INTO disease_translations (display_name_en, nome_pt, nome_cientifico, germ_temp_min,"
+                     " germ_temp_max, germ_ur_min, germ_molhamento_horas) VALUES (?, 'Zzz Campo', 'Zzz sp.', 18, 28, 85, 6)",
+                     (self.DOENCA,))
+        conn.commit()
+        conn.close()
+
+    def test_peso_da_base_de_arquivo(self):
+        url = (f"{weather_forecast.ARCHIVE_URL}?latitude=1&longitude=2&start_date=2025-10-01&end_date=2025-10-31"
+               "&hourly=temperature_2m,relative_humidity_2m,precipitation,wind_direction_10m")
+        self.assertAlmostEqual(weather_forecast._peso_chamada(url), 31 / 14)
+
+    def test_clima_historico_busca_o_que_falta_uma_vez(self):
+        chamadas = []
+
+        def falso(lat, lon, ini, fim):
+            chamadas.append((ini, fim))
+            d, dias = date.fromisoformat(ini), []
+            while d <= date.fromisoformat(fim):
+                dias.append(d.isoformat())
+                d += timedelta(days=1)
+            return _horas(dias)
+        with mock.patch.object(weather_forecast, "buscar_arquivo", side_effect=falso):
+            webapp._fito_rodada(tipo="manual", disparado_por="teste", historico=True)
+            fim = self.hoje - timedelta(days=6)
+            esperado = (fim - date.fromisoformat(inoculo.INICIO_HISTORICO)).days + 1
+            self.assertEqual(len(models.fito_dias_clima_horario()[f"om:{self.chave_om}"]), esperado)
+            self.assertTrue(all((date.fromisoformat(f) - date.fromisoformat(i)).days < 31 for i, f in chamadas))
+            ultimo = models.fito_processamentos(1)[0]
+            self.assertEqual(ultimo["situacao"], "ok")
+            self.assertEqual((ultimo["resumo"]["clima_historico_dias"], ultimo["resumo"]["clima_historico_faltam"],
+                              ultimo["resumo"]["completo"]), (esperado, 0, True))
+            self.assertEqual(models.fito_clima_diario(f"om:{self.chave_om}", fim=inoculo.INICIO_HISTORICO)[0]["data"],
+                             inoculo.INICIO_HISTORICO)
+            n = len(chamadas)
+            webapp._fito_rodada(tipo="manual", disparado_por="teste", historico=True)
+            self.assertEqual(len(chamadas), n)  # nada mais a buscar
+        html = self._logado(models.MASTER_PRINCIPAL).get("/inteligencia").get_data(as_text=True)
+        self.assertIn('id="clima-historico"', html)
+        self.assertIn("completo nos", html)
+
+    def test_clima_historico_para_no_limite_do_dia(self):
+        with mock.patch.object(weather_forecast, "buscar_arquivo",
+                               side_effect=weather_forecast.CotaEsgotada("limite")):
+            webapp._fito_rodada(tipo="manual", disparado_por="teste", historico=True)
+        ultimo = models.fito_processamentos(1)[0]
+        self.assertEqual(ultimo["situacao"], "ok")
+        self.assertTrue(ultimo["resumo"]["clima_historico_cota"])
+        self.assertGreater(ultimo["resumo"]["clima_historico_faltam"], 0)
+
+    def test_registro_de_campo_em_manejos(self):
+        self._doenca()
+        c = self._logado(models.MASTER_PRINCIPAL)
+        ontem = (self.hoje - timedelta(days=1)).isoformat()
+        r = c.post("/fazendas/registro-campo", data={"site_name": self.site, "doenca_en": self.DOENCA, "data": ontem,
+                                                     "presente": "1", "severidade": "2,5", "talhao": "T1"})
+        self.assertEqual(r.status_code, 302)
+        regs = models.fito_registros_campo(self.site)
+        self.assertEqual([(x["data"], x["presente"], x["severidade"], x["talhao"]) for x in regs], [(ontem, 1, 2.5, "T1")])
+        html = c.get(f"/fazendas?campo={self.site}").get_data(as_text=True)
+        self.assertIn("Registro de campo", html)
+        self.assertIn("Zzz Campo", html)
+        amanha = (self.hoje + timedelta(days=1)).isoformat()
+        c.post("/fazendas/registro-campo", data={"site_name": self.site, "doenca_en": self.DOENCA, "data": amanha,
+                                                 "presente": "0"})
+        self.assertEqual(len(models.fito_registros_campo(self.site)), 1)
+        if not models.get_user_by_username("Zzz Usuario Campo"):
+            models.create_user("Zzz Usuario Campo", "x")
+        u = self._logado("Zzz Usuario Campo")
+        self.assertEqual(u.post("/fazendas/registro-campo", data={"site_name": self.site, "doenca_en": self.DOENCA,
+                                                                  "data": ontem, "presente": "0"}).status_code, 403)
+        self.assertEqual(u.post(f"/fazendas/registro-campo/{regs[0]['id']}/excluir").status_code, 403)
+        c.post(f"/fazendas/registro-campo/{regs[0]['id']}/excluir")
+        self.assertEqual(models.fito_registros_campo(self.site), [])
+
+    def test_analise_pelos_esporos(self):
+        from inteligencia import analise
+        dia = lambda n: f"2026-01-{n:02d}"  # noqa: E731
+        inoc = [{"site_name": "A", "doenca_en": "D", "data": dia(n), "origem": "leitura",
+                 "media_3d": 1.0 if n <= 10 else 10.0, "status_bioscout": "Perigo" if n >= 12 else "Normal"}
+                for n in range(1, 21)]
+        indices_ = [{"site_name": "A", "doenca_en": "D", "data": dia(5), "iih_faixa": "Alto", "severidade_dia": 1},
+                    {"site_name": "A", "doenca_en": "D", "data": dia(15), "iih_faixa": "Baixo", "severidade_dia": 0},
+                    {"site_name": "A", "doenca_en": "D", "data": dia(18), "iih_faixa": "Baixo", "severidade_dia": 0}]
+        r = analise.validacao_por_esporos(indices_, inoc)
+        faixas = {l["nome"]: l for l in r["faixas"]}
+        self.assertEqual((faixas["Alto"]["dias"], faixas["Alto"]["subiu_pct"], faixas["Alto"]["perigo_pct"]), (1, 100, 100))
+        self.assertEqual((faixas["Baixo"]["dias"], faixas["Baixo"]["subiu_pct"], faixas["Baixo"]["perigo_pct"]), (1, 0, 100))
+        self.assertEqual((r["todos"]["dias"], r["pares"]), (2, 1))
+        self.assertEqual([l["dias"] for l in r["eventos"]], [1, 1])
+
+    def test_validacao_com_o_campo(self):
+        from inteligencia import analise
+        indices_ = [{"site_name": "A", "doenca_en": "D", "data": "2026-01-07", "iih": 60, "iih_faixa": "Alto"},
+                    {"site_name": "B", "doenca_en": "D", "data": "2026-01-07", "iih": 10, "iih_faixa": "Baixo"}]
+        regs = [{"site_name": "A", "doenca_en": "D", "data": "2026-01-10", "presente": 1},
+                {"site_name": "B", "doenca_en": "D", "data": "2026-01-10", "presente": 0},
+                {"site_name": "B", "doenca_en": "D", "data": "2026-01-10", "presente": 1},
+                {"site_name": "C", "doenca_en": "D", "data": "2026-01-10", "presente": 1}]
+        r = analise.validacao_campo(regs, indices_)
+        self.assertEqual(r["tabela"], {"acerto_presente": 1, "perdeu": 1, "alarme": 0, "acerto_ausente": 1,
+                                       "sem_indice": 1})
+        self.assertEqual((r["avaliados"], r["acerto_pct"]), (3, 67))
+
+    def test_base_para_analise_csv_e_tela(self):
+        self._doenca()
+        webapp._fito_rodada(tipo="manual", disparado_por="teste")
+        ontem = (self.hoje - timedelta(days=1)).isoformat()
+        models.fito_gravar_indices([{"site_name": self.site, "doenca_en": self.DOENCA, "data": ontem, "iih": 55.5,
+                                     "iih_faixa": "Alto", "pressao_inoculo": 0.8, "severidade_dia": 1}])
+        models.fito_criar_registro_campo(self.site, self.DOENCA, ontem, True, severidade=3)
+        c = self._logado(models.MASTER_PRINCIPAL)
+        r = c.get(f"/inteligencia/base.csv?doenca={self.DOENCA}")
+        self.assertEqual(r.status_code, 200)
+        texto = r.get_data(as_text=True)
+        self.assertTrue(texto.startswith("﻿Fazenda;Doença;Data;"))
+        data_br = f"{ontem[8:10]}/{ontem[5:7]}/{ontem[0:4]}"
+        linha = next(l.split(";") for l in texto.splitlines()[1:] if l.split(";")[2] == data_br)
+        self.assertEqual((linha[0], linha[1], linha[2]), ("Zzz Teste Fito", "Zzz Campo",
+                                                          f"{ontem[8:10]}/{ontem[5:7]}/{ontem[0:4]}"))
+        self.assertIn("55,5", linha)
+        self.assertEqual(linha[-2:], ["sim", "3"])
+        self.assertNotEqual(self._logado("Zzz Admin Fito").get("/inteligencia/base.csv").status_code, 200)
+        html = c.get(f"/inteligencia?fazenda={self.site}&doenca={self.DOENCA}").get_data(as_text=True)
+        self.assertIn('id="analise"', html)
+        self.assertIn("Comparação com o campo", html)

@@ -54,16 +54,17 @@
 <datalist id="catalogo-variedades">{% for v in catalogo_variedades %}<option value="{{ v }}">{% endfor %}</datalist>
 {% for site_group in sites_data %}
 {% set farm_idx = loop.index0 %}
+{% set campo_aberto = abrir_campo == site_group.site %}
 <div class="card shadow-sm mb-3" data-site="{{ site_group.site }}">
     <div class="card-body">
         <div class="d-flex align-items-center flex-wrap gap-2">
         <button type="button" class="btn btn-link text-decoration-none p-0 fw-bold farm-toggle" data-target="farm-body-{{ farm_idx }}">
-            <span class="toggle-icon">▶</span> {{ site_group.nome_exibicao }}
+            <span class="toggle-icon">{{ '▼' if campo_aberto else '▶' }}</span> {{ site_group.nome_exibicao }}
         </button>
         {{ selo_plano(site_group.site) }}
         </div>
         {% if site_group.sinal_celular %}{{ sinal_cel.linha(site_group.sinal_celular) }}{% endif %}
-        <div class="d-none mt-3" id="farm-body-{{ farm_idx }}">
+        <div class="{% if not campo_aberto %}d-none {% endif %}mt-3" id="farm-body-{{ farm_idx }}">
             <div class="d-flex gap-2 mb-3">
                 {% for safra_group in site_group.safras %}
                 <button type="button" class="btn btn-sm safra-toggle {% if loop.first %}btn-success{% else %}btn-outline-secondary{% endif %}"
@@ -216,6 +217,60 @@
                 </form>
                 {% else %}
                 <div class="text-muted small">Escolha a cultura de uma safra acima para escrever a sugestão por doença.</div>
+                {% endif %}
+                </div>
+            </div>
+
+            <div class="mt-3 pt-3 border-top" id="campo-{{ farm_idx }}">
+                <button type="button" class="btn btn-link text-decoration-none p-0 fw-bold secao-toggle" data-target="sec-campo-{{ farm_idx }}">
+                    <span class="toggle-icon">{{ '▼' if campo_aberto else '▶' }}</span> Registro de campo
+                </button>
+                <div class="{% if not campo_aberto %}d-none {% endif %}mt-2" id="sec-campo-{{ farm_idx }}">
+                <div class="small text-muted mb-2">O que foi visto na lavoura (também quando a doença não apareceu). Serve para conferir o risco calculado pela OneAgro.</div>
+                <form method="post" action="{{ url_for('registro_campo_criar') }}" data-autocriar class="row g-2 align-items-end mb-2 form-registro-campo">
+                    <input type="hidden" name="site_name" value="{{ site_group.site }}">
+                    <div class="col-6 col-md-2"><label class="form-label small mb-0">Data</label>
+                        <input type="date" name="data" class="form-control form-control-sm" required></div>
+                    <div class="col-6 col-md-3"><label class="form-label small mb-0">Doença</label>
+                        <select name="doenca_en" class="form-select form-select-sm" required>
+                            <option value="">-</option>
+                            {% for en, nome in doencas_campo %}<option value="{{ en }}">{{ nome }}</option>{% endfor %}
+                        </select></div>
+                    <div class="col-6 col-md-2"><label class="form-label small mb-0">Apareceu?</label>
+                        <select name="presente" class="form-select form-select-sm" required>
+                            <option value="">-</option><option value="1">Sim</option><option value="0">Não</option>
+                        </select></div>
+                    <div class="col-6 col-md-1"><label class="form-label small mb-0">Severidade %</label>
+                        <input type="text" inputmode="decimal" name="severidade" class="form-control form-control-sm"></div>
+                    <div class="col-6 col-md-2"><label class="form-label small mb-0">Talhão</label>
+                        <input type="text" name="talhao" class="form-control form-control-sm" maxlength="60"></div>
+                    <div class="col-6 col-md-2"><label class="form-label small mb-0">Estádio</label>
+                        <input type="text" name="estadio" class="form-control form-control-sm" maxlength="30" placeholder="ex.: R3"></div>
+                    <div class="col-12"><label class="form-label small mb-0">Observação</label>
+                        <input type="text" name="observacao" class="form-control form-control-sm" maxlength="300"></div>
+                    <div class="col-12"><span class="autocriar-status small text-muted"></span></div>
+                </form>
+                {% if site_group.registros_campo %}
+                <div class="table-responsive">
+                <table class="table table-sm mb-0 tabela-registro-campo">
+                    <thead><tr><th>Data</th><th>Doença</th><th>Apareceu</th><th>Severidade</th><th>Talhão</th><th>Estádio</th><th>Observação</th><th></th></tr></thead>
+                    <tbody>
+                    {% for r in site_group.registros_campo %}
+                    <tr>
+                        <td class="text-nowrap">{{ r.data[8:10] }}/{{ r.data[5:7] }}/{{ r.data[0:4] }}</td>
+                        <td>{{ r.nome_doenca }}</td>
+                        <td>{{ '🔴 Sim' if r.presente else '🟢 Não' }}</td>
+                        <td>{{ ('%g' % r.severidade) ~ '%' if r.severidade is not none else '-' }}</td>
+                        <td>{{ r.talhao or '-' }}</td>
+                        <td>{{ r.estadio or '-' }}</td>
+                        <td>{{ r.observacao or '' }}</td>
+                        <td><form method="post" action="{{ url_for('registro_campo_excluir', registro_id=r.id) }}" onsubmit="return confirm('Excluir este registro de campo?')">
+                            <button type="submit" class="btn btn-sm btn-link text-danger p-0" title="Excluir">🗑️</button></form></td>
+                    </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+                </div>
                 {% endif %}
                 </div>
             </div>
