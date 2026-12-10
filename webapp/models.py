@@ -1232,6 +1232,7 @@ def init_db():
 
     _criar_tabelas_fito(conn)
     _semear_modelos_fito(conn)
+    _semear_regras_alerta(conn)
 
     conn.commit()
     conn.close()
@@ -1789,7 +1790,7 @@ def merge_duplicate_disease_translations(canonico_por_atual):
                 ("fungicida_ordem", "doenca"), ("fungicida_registro_bloqueado", "doenca"),
         ("fungicida_nota_doenca", "doenca"), ("fungicida_importado_item", "doenca"), ("fungicida_monitoramento", "doenca"),
         ("fito_modelo_doenca", "doenca_en"), ("fito_inoculo_diario", "doenca_en"),
-        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"), ("fito_previsao_diaria", "doenca_en"), ("fito_acerto_resumo", "doenca_en"), ("fito_registro_campo", "doenca_en"),
+        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"), ("fito_previsao_diaria", "doenca_en"), ("fito_acerto_resumo", "doenca_en"), ("fito_registro_campo", "doenca_en"), ("fito_alerta", "doenca_en"),
             ):
                 if tabela == "fito_modelo_doenca":
                     _fito_modelo_fica_no_destino(conn, sobra, canonico)
@@ -1872,7 +1873,7 @@ def delete_disease_translation(display_name_en):
         ("fungicida_ordem", "doenca"), ("fungicida_registro_bloqueado", "doenca"),
         ("fungicida_nota_doenca", "doenca"), ("fungicida_importado_item", "doenca"), ("fungicida_monitoramento", "doenca"),
         ("fito_modelo_doenca", "doenca_en"), ("fito_inoculo_diario", "doenca_en"),
-        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"), ("fito_previsao_diaria", "doenca_en"), ("fito_acerto_resumo", "doenca_en"), ("fito_registro_campo", "doenca_en"),
+        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"), ("fito_previsao_diaria", "doenca_en"), ("fito_acerto_resumo", "doenca_en"), ("fito_registro_campo", "doenca_en"), ("fito_alerta", "doenca_en"),
     ):
         conn.execute(f"DELETE FROM {tabela} WHERE {coluna} = ?", (display_name_en,))
     conn.execute("DELETE FROM disease_translations WHERE display_name_en = ?", (display_name_en,))
@@ -3091,7 +3092,7 @@ _TABELAS_FUNGICIDA_DOENCA = (
     ("fungicida_registro_bloqueado", "doenca"), ("fungicida_nota_doenca", "doenca"),
     ("fungicida_importado_item", "doenca"), ("fungicida_monitoramento", "doenca"),
     ("fito_modelo_doenca", "doenca_en"), ("fito_inoculo_diario", "doenca_en"),
-        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"), ("fito_previsao_diaria", "doenca_en"), ("fito_acerto_resumo", "doenca_en"), ("fito_registro_campo", "doenca_en"),
+        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"), ("fito_previsao_diaria", "doenca_en"), ("fito_acerto_resumo", "doenca_en"), ("fito_registro_campo", "doenca_en"), ("fito_alerta", "doenca_en"),
 )
 
 
@@ -3615,7 +3616,7 @@ _VIRTUAL_FARM_RENAME_TABLES = (
     "site_country_overrides", "site_climate_notes", "ndvi_agendamento", "ndvi_whatsapp_ativos",
     "whatsapp_schedule_horarios", "site_solo_cache", "cliente_pontos", "planos_fazenda", "fazendas_dados",
     "fito_site_clima", "fito_inoculo_diario", "fito_evento_infeccao", "fito_indice_diario",
-    "fito_previsao_diaria", "fito_acerto_resumo", "fito_registro_campo",
+    "fito_previsao_diaria", "fito_acerto_resumo", "fito_registro_campo", "fito_alerta",
 )
 
 
@@ -3726,6 +3727,7 @@ def delete_virtual_farm(site_name):
     conn.execute("DELETE FROM fito_previsao_diaria WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM fito_acerto_resumo WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM fito_registro_campo WHERE site_name = ?", (site_name,))
+    conn.execute("DELETE FROM fito_alerta WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM weather_station_overrides WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM farm_ndvi_area WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM farm_ndvi_car WHERE site_name = ?", (site_name,))
@@ -5388,6 +5390,40 @@ def _criar_tabelas_fito(conn):
             PRIMARY KEY (site_name, doenca_en, data_rodada, data_alvo)
         );
 
+        CREATE TABLE IF NOT EXISTS fito_regra_alerta (
+            codigo TEXT PRIMARY KEY,
+            titulo TEXT NOT NULL,
+            descricao TEXT,
+            gravidade TEXT NOT NULL,
+            tecnico INTEGER NOT NULL DEFAULT 0,
+            parametros TEXT,
+            ativo INTEGER NOT NULL DEFAULT 1,
+            ordem INTEGER,
+            atualizado_em TEXT, atualizado_por TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS fito_alerta (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            site_name TEXT NOT NULL,
+            doenca_en TEXT NOT NULL DEFAULT '',
+            regra_codigo TEXT NOT NULL,
+            data TEXT NOT NULL,
+            data_ultima TEXT NOT NULL,
+            gravidade TEXT,
+            tecnico INTEGER NOT NULL DEFAULT 0,
+            mensagem TEXT,
+            nivel REAL, nivel_max REAL, nivel_visto REAL,
+            dados TEXT,
+            estado TEXT NOT NULL DEFAULT 'aberto',
+            condicao INTEGER NOT NULL DEFAULT 1,
+            fim_condicao TEXT,
+            reaberto INTEGER NOT NULL DEFAULT 0,
+            aberto_em TEXT, atualizado_em TEXT,
+            visto_em TEXT, visto_por TEXT,
+            resolvido_em TEXT, resolvido_por TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_fito_alerta ON fito_alerta (site_name, doenca_en, regra_codigo, condicao);
+
         CREATE TABLE IF NOT EXISTS fito_processamento (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             tipo TEXT NOT NULL,
@@ -5452,6 +5488,17 @@ def _semear_modelos_fito(conn):
         for campo, valor in FITO_PROTECAO_PADRAO.items():
             conn.execute(f"UPDATE fito_modelo_doenca SET {campo} = ? WHERE {campo} IS NULL", (valor,))
         conn.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('fito_protecao_padrao_v1', '1')")
+
+
+def _semear_regras_alerta(conn):
+    from inteligencia.alertas import REGRAS_PADRAO
+    for ordem, r in enumerate(REGRAS_PADRAO):
+        # E6: regras de alerta iniciais (so' as que faltam; as editadas na tela ficam como estao).
+        conn.execute(
+            "INSERT OR IGNORE INTO fito_regra_alerta (codigo, titulo, descricao, gravidade, tecnico, parametros, ativo,"
+            " ordem) VALUES (?, ?, ?, ?, ?, ?, 1, ?)",
+            (r["codigo"], r["titulo"], r["descricao"], r["gravidade"], r["tecnico"],
+             json.dumps(r["parametros"]), ordem))
 
 
 def _fito_modelo_dict(row):
@@ -6106,3 +6153,189 @@ def fito_processamentos(limite=10):
                 pass
         resultado.append(d)
     return resultado
+
+
+# ---------------- E6: alertas inteligentes ----------------
+
+def fito_regras_alerta():
+    from inteligencia.alertas import REGRAS_PADRAO
+    padrao = {r["codigo"]: r for r in REGRAS_PADRAO}
+    conn = get_db()
+    rows = conn.execute("SELECT * FROM fito_regra_alerta ORDER BY ordem, codigo").fetchall()
+    conn.close()
+    regras = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["parametros"] = json.loads(d["parametros"] or "{}")
+        except ValueError:
+            d["parametros"] = {}
+        # parametro novo de uma regra antiga entra com o padrao
+        d["parametros"] = {**(padrao.get(d["codigo"]) or {}).get("parametros", {}), **d["parametros"]}
+        regras.append(d)
+    return regras
+
+
+def fito_atualizar_regra_alerta(codigo, ativo, gravidade, parametros, por=None):
+    conn = get_db()
+    conn.execute(
+        "UPDATE fito_regra_alerta SET ativo = ?, gravidade = ?, parametros = ?, atualizado_em = ?, atualizado_por = ?"
+        " WHERE codigo = ?", (1 if ativo else 0, gravidade, json.dumps(parametros), _agora_cuiaba(), por, codigo))
+    conn.commit()
+    conn.close()
+
+
+def fito_dados_alertas(inicio, fim):
+    """O que as regras de alerta precisam de `inicio` a `fim` (inoculo e eventos com 14 dias antes):
+    {"indices": {(fazenda, doenca): {dia: linha}}, "inoculo": {...}, "eventos": {(fazenda, doenca): [observados]},
+    "previsao": {(fazenda, doenca, dia da rodada): [dias alvo]}}."""
+    antes = (datetime.strptime(inicio, "%Y-%m-%d") - timedelta(days=14)).date().isoformat()
+    conn = get_db()
+    dados = {"indices": {}, "inoculo": {}, "eventos": {}, "previsao": {}}
+    for r in conn.execute("SELECT site_name, doenca_en, data, iih, iih_faixa, protecao, qualidade FROM"
+                          " fito_indice_diario WHERE data BETWEEN ? AND ?", (inicio, fim)):
+        d = dict(r)
+        try:
+            d["qualidade"] = json.loads(d["qualidade"] or "{}")
+        except ValueError:
+            d["qualidade"] = {}
+        dados["indices"].setdefault((r["site_name"], r["doenca_en"]), {})[r["data"]] = d
+    for r in conn.execute("SELECT site_name, doenca_en, data, tendencia, origem, status_bioscout, dias_sem_leitura,"
+                          " media_3d, media_7d FROM fito_inoculo_diario WHERE data BETWEEN ? AND ?", (antes, fim)):
+        dados["inoculo"].setdefault((r["site_name"], r["doenca_en"]), {})[r["data"]] = dict(r)
+    for r in conn.execute("SELECT site_name, doenca_en, inicio, fim, duracao_h, severidade FROM fito_evento_infeccao"
+                          " WHERE origem = 'observado' AND fim >= ? AND fim < ?", (antes, fim + "T99")):
+        dados["eventos"].setdefault((r["site_name"], r["doenca_en"]), []).append(dict(r))
+    for r in conn.execute("SELECT site_name, doenca_en, data_rodada, data_alvo, dias_a_frente, irf, irf_faixa, protecao,"
+                          " favorabilidade FROM fito_previsao_diaria WHERE data_rodada BETWEEN ? AND ?", (inicio, fim)):
+        dados["previsao"].setdefault((r["site_name"], r["doenca_en"], r["data_rodada"]), []).append(dict(r))
+    conn.close()
+    return dados
+
+
+def fito_ultimo_dia_indices():
+    conn = get_db()
+    row = conn.execute("SELECT MAX(data) FROM fito_indice_diario").fetchone()
+    conn.close()
+    return row[0] if row else None
+
+
+def fito_apagar_alertas():
+    conn = get_db()
+    conn.execute("DELETE FROM fito_alerta")
+    conn.commit()
+    conn.close()
+
+
+def fito_aplicar_alertas(dia, candidatos):
+    """Deduplicacao (dias em ordem): alerta com a condicao ainda valendo e' atualizado, nunca repetido; condicao que
+    acabou = resolvido pelo sistema; visto ou resolvido na mao que PIORA (nivel acima do que estava quando foi
+    visto) volta a aberto. Refazer o mesmo dia e' seguro: o que o sistema resolveu nesse dia volta, o que foi aberto
+    nesse dia e nao vale mais sai. Devolve (novos, resolvidos)."""
+    agora = _agora_cuiaba()
+    conn = get_db()
+    existentes = {}
+    for r in conn.execute("SELECT * FROM fito_alerta WHERE condicao = 1 OR (condicao = 0 AND fim_condicao = ?)",
+                          (dia,)):
+        existentes[(r["site_name"], r["doenca_en"], r["regra_codigo"])] = dict(r)
+    novos = resolvidos = 0
+    vistos = set()
+    for c in candidatos:
+        chave = (c["site_name"], c["doenca_en"], c["regra_codigo"])
+        vistos.add(chave)
+        dados = json.dumps(c["dados"], ensure_ascii=False)
+        e = existentes.get(chave)
+        if e is None:
+            conn.execute(
+                "INSERT INTO fito_alerta (site_name, doenca_en, regra_codigo, data, data_ultima, gravidade, tecnico,"
+                " mensagem, nivel, nivel_max, dados, estado, condicao, aberto_em, atualizado_em)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'aberto', 1, ?, ?)",
+                (*chave, dia, dia, c["gravidade"], c["tecnico"], c["mensagem"], c["nivel"], c["nivel"], dados,
+                 agora, agora))
+            novos += 1
+            continue
+        estado, reaberto = e["estado"], e["reaberto"]
+        if e["condicao"] == 0 and (e["resolvido_por"] or "").startswith("sistema"):
+            estado = (e["resolvido_por"].split(":", 1)[1:] or ["aberto"])[0]
+        if estado != "aberto" and c["nivel"] > (e["nivel_visto"] if e["nivel_visto"] is not None else e["nivel_max"]):
+            estado, reaberto = "aberto", 1
+        conn.execute(
+            "UPDATE fito_alerta SET data_ultima = ?, gravidade = ?, mensagem = ?, nivel = ?, nivel_max = ?, dados = ?,"
+            " estado = ?, reaberto = ?, condicao = 1, fim_condicao = NULL, atualizado_em = ?,"
+            " resolvido_em = CASE WHEN ? = 'resolvido' THEN resolvido_em END,"
+            " resolvido_por = CASE WHEN ? = 'resolvido' THEN resolvido_por END WHERE id = ?",
+            (dia, c["gravidade"], c["mensagem"], c["nivel"], max(c["nivel"], e["nivel_max"] or 0), dados, estado,
+             reaberto, agora, estado, estado, e["id"]))
+    for chave, e in existentes.items():
+        if chave in vistos or e["condicao"] == 0:
+            continue
+        if e["data"] == dia:
+            conn.execute("DELETE FROM fito_alerta WHERE id = ?", (e["id"],))
+            continue
+        if e["estado"] == "resolvido":
+            conn.execute("UPDATE fito_alerta SET condicao = 0, fim_condicao = ?, atualizado_em = ? WHERE id = ?",
+                         (dia, agora, e["id"]))
+        else:
+            conn.execute(
+                "UPDATE fito_alerta SET condicao = 0, fim_condicao = ?, estado = 'resolvido', resolvido_em = ?,"
+                " resolvido_por = ?, atualizado_em = ? WHERE id = ?",
+                (dia, dia, f"sistema:{e['estado']}", agora, e["id"]))
+            resolvidos += 1
+    conn.commit()
+    conn.close()
+    return novos, resolvidos
+
+
+def fito_alertas(desde=None, site_name=None):
+    sql, args = "SELECT * FROM fito_alerta WHERE 1 = 1", []
+    if desde:
+        sql += " AND (data_ultima >= ? OR estado != 'resolvido')"
+        args.append(desde)
+    if site_name:
+        sql += " AND site_name = ?"
+        args.append(site_name)
+    conn = get_db()
+    rows = conn.execute(sql + " ORDER BY data_ultima DESC, id DESC", args).fetchall()
+    conn.close()
+    resultado = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d["dados"] = json.loads(d["dados"] or "{}")
+        except ValueError:
+            d["dados"] = {}
+        resultado.append(d)
+    return resultado
+
+
+def fito_alerta(alerta_id):
+    conn = get_db()
+    row = conn.execute("SELECT * FROM fito_alerta WHERE id = ?", (alerta_id,)).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def fito_marcar_alerta(alerta_id, estado, por=None):
+    """Marca visto / resolvido (na mao) / aberto. Guarda o nivel de agora: so' piorar dali reabre."""
+    agora = _agora_cuiaba()
+    conn = get_db()
+    if estado == "visto":
+        conn.execute("UPDATE fito_alerta SET estado = 'visto', visto_em = ?, visto_por = ?, nivel_visto = nivel_max,"
+                     " reaberto = 0, atualizado_em = ? WHERE id = ?", (agora, por, agora, alerta_id))
+    elif estado == "resolvido":
+        conn.execute("UPDATE fito_alerta SET estado = 'resolvido', resolvido_em = ?, resolvido_por = ?,"
+                     " nivel_visto = nivel_max, reaberto = 0, atualizado_em = ? WHERE id = ?",
+                     (agora[:10], por, agora, alerta_id))
+    else:
+        conn.execute("UPDATE fito_alerta SET estado = 'aberto', atualizado_em = ? WHERE id = ?", (agora, alerta_id))
+    conn.commit()
+    conn.close()
+
+
+def fito_alertas_abertos_por_fazenda():
+    conn = get_db()
+    rows = conn.execute("SELECT site_name, COUNT(*) AS n FROM fito_alerta WHERE estado = 'aberto' GROUP BY site_name")
+    resultado = {r["site_name"]: r["n"] for r in rows}
+    conn.close()
+    return resultado
+

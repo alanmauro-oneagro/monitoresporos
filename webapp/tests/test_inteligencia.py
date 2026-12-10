@@ -1047,3 +1047,151 @@ class InteligenciaE5Test(unittest.TestCase):
         self.assertIn('id="aplicacoes"', html)
         self.assertIn('id="aplicacoes-sem-data"', html)
         self.assertIn("Zzz Fungicida", html)
+
+
+class InteligenciaE6Test(unittest.TestCase):
+    """E6 (aprovada pelo Alan em 10/12/2026; P8 = so' na tela, Master, modo sombra): regras sobre os indices,
+    deduplicacao (nao repete enquanto a condicao continua, reabre se piorar) e a lista na tela Inteligência."""
+    setUpClass = InteligenciaE1Test.__dict__["setUpClass"]
+    DOENCA = "Zzz Alerta Fito"
+    SITE = "Zzz Fazenda Alerta"
+
+    def setUp(self):
+        models.init_db()
+
+    def tearDown(self):
+        conn = models.get_db()
+        conn.execute("DELETE FROM fito_alerta WHERE site_name = ?", (self.SITE,))
+        for tabela in ("fito_indice_diario", "fito_previsao_diaria", "fito_inoculo_diario", "fito_evento_infeccao"):
+            conn.execute(f"DELETE FROM {tabela} WHERE site_name = ?", (self.SITE,))
+        conn.commit()
+        conn.close()
+        regras = {r["codigo"]: r for r in models.fito_regras_alerta()}
+        from inteligencia.alertas import REGRAS_PADRAO
+        for r in REGRAS_PADRAO:
+            models.fito_atualizar_regra_alerta(r["codigo"], True, r["gravidade"], r["parametros"])
+        self.assertTrue(regras)
+
+    _logado = InteligenciaE1Test._logado
+
+    def _dados(self, dia, irf=60, protecao_prev=0.0, iih=55, tendencias=("subindo",) * 3, protecao_hoje=0.0,
+               sem_leitura=0, qualidade=None):
+        d0 = date.fromisoformat(dia)
+        chave = (self.SITE, self.DOENCA)
+        return {
+            "indices": {chave: {dia: {"iih": iih, "iih_faixa": "Alto" if iih >= 50 else "Baixo",
+                                      "protecao": protecao_hoje, "qualidade": qualidade or {}}}},
+            "inoculo": {chave: {(d0 - timedelta(days=k)).isoformat(): {
+                "tendencia": t, "status_bioscout": "Atencao", "media_3d": 8.0, "media_7d": 4.0,
+                "dias_sem_leitura": sem_leitura} for k, t in enumerate(tendencias)}},
+            "eventos": {chave: [{"inicio": dia + "T00:00", "fim": dia + "T14:00", "duracao_h": 14, "severidade": 1.2}]},
+            "previsao": {(self.SITE, self.DOENCA, dia): [
+                {"data_alvo": (d0 + timedelta(days=k)).isoformat(), "dias_a_frente": k,
+                 "irf": irf if k == 2 else 5, "irf_faixa": "Alto" if irf >= 50 and k == 2 else "Baixo",
+                 "protecao": protecao_prev if k < 2 else 0.0, "favorabilidade": 50} for k in range(1, 6)]},
+        }
+
+    def test_regras(self):
+        from inteligencia import alertas
+        regras = models.fito_regras_alerta()
+        self.assertEqual([r["codigo"] for r in regras], [r["codigo"] for r in alertas.REGRAS_PADRAO])
+        dia = "2026-11-10"
+        codigos = {a["regra_codigo"] for a in alertas.avaliar(dia, regras, self._dados(dia), {})}
+        self.assertEqual(codigos, {"preparar_aplicacao", "infeccao_latente", "inoculo_crescente"})
+        # IRF baixo, IIH baixo, inoculo subindo so' 2 dias: nada
+        calmo = self._dados(dia, irf=20, iih=10, tendencias=("subindo", "subindo", "estavel"))
+        self.assertEqual(alertas.avaliar(dia, regras, calmo, {}), [])
+        # protegida hoje e acabando em 1 dia com IRF alto em d+2 -> proteção acabando, sem "preparar" (dia alvo
+        # protegido? nao: a protecao do d+2 e' 0, entao os dois valem)
+        acabando = self._dados(dia, protecao_hoje=0.5, protecao_prev=0.1, iih=10, tendencias=("estavel",))
+        codigos = {a["regra_codigo"] for a in alertas.avaliar(dia, regras, acabando, {})}
+        self.assertEqual(codigos, {"protecao_acabando", "preparar_aplicacao"})
+        # falta de dado: 1 alerta da fazenda (doenca vazia), sem leitura e clima da reserva com estacao oficial
+        falta = self._dados(dia, irf=0, iih=0, tendencias=("estavel",), sem_leitura=9,
+                            qualidade={"principal": 0, "reserva": 24})
+        lista = alertas.avaliar(dia, regras, falta, {self.SITE: "estacao:BR:A917"})
+        self.assertEqual([(a["regra_codigo"], a["doenca_en"], a["tecnico"]) for a in lista], [("falta_dado", "", 1)])
+        self.assertIn("9 dias", lista[0]["mensagem"])
+        self.assertIn("reserva", lista[0]["mensagem"])
+        # regra desligada nao gera
+        desligadas = [dict(r, ativo=0) if r["codigo"] == "preparar_aplicacao" else r for r in regras]
+        self.assertNotIn("preparar_aplicacao", {a["regra_codigo"] for a in alertas.avaliar(dia, desligadas,
+                                                                                           self._dados(dia), {})})
+
+    def _cand(self, nivel=2, msg="x"):
+        return [{"site_name": self.SITE, "doenca_en": self.DOENCA, "regra_codigo": "preparar_aplicacao",
+                 "gravidade": "alta", "tecnico": 0, "mensagem": msg, "nivel": nivel, "dados": {}}]
+
+    def _meus(self):
+        return [a for a in models.fito_alertas() if a["site_name"] == self.SITE]
+
+    def test_deduplicacao(self):
+        dias = [(date(2026, 11, 1) + timedelta(days=k)).isoformat() for k in range(30)]
+        # 30 dias com a condicao valendo o tempo todo = 1 alerta so'
+        for d in dias:
+            models.fito_aplicar_alertas(d, self._cand())
+        meus = self._meus()
+        self.assertEqual(len(meus), 1)
+        self.assertEqual((meus[0]["data"], meus[0]["data_ultima"], meus[0]["estado"]), (dias[0], dias[-1], "aberto"))
+        # visto; mesmo nivel nao reabre, piorar reabre
+        models.fito_marcar_alerta(meus[0]["id"], "visto", por="t")
+        models.fito_aplicar_alertas("2026-12-01", self._cand())
+        self.assertEqual(self._meus()[0]["estado"], "visto")
+        models.fito_aplicar_alertas("2026-12-02", self._cand(nivel=3))
+        a = self._meus()[0]
+        self.assertEqual((a["estado"], a["reaberto"]), ("aberto", 1))
+        # resolvido na mao com a condicao valendo: nao cria outro
+        models.fito_marcar_alerta(a["id"], "resolvido", por="t")
+        models.fito_aplicar_alertas("2026-12-03", self._cand(nivel=3))
+        self.assertEqual([x["estado"] for x in self._meus()], ["resolvido"])
+        # condicao acabou: resolvido pelo sistema; refazer o mesmo dia com a condicao de volta = o mesmo alerta
+        models.fito_marcar_alerta(a["id"], "aberto")
+        models.fito_aplicar_alertas("2026-12-04", [])
+        a = self._meus()[0]
+        self.assertEqual((a["estado"], a["resolvido_por"], a["condicao"]), ("resolvido", "sistema:aberto", 0))
+        models.fito_aplicar_alertas("2026-12-04", self._cand(nivel=3))
+        self.assertEqual([(x["estado"], x["condicao"]) for x in self._meus()], [("aberto", 1)])
+        models.fito_aplicar_alertas("2026-12-04", [])
+        # voltou depois = alerta novo
+        models.fito_aplicar_alertas("2026-12-06", self._cand())
+        self.assertEqual(len(self._meus()), 2)
+        # aberto num dia e refeito sem a condicao = some
+        models.fito_aplicar_alertas("2026-12-06", [])
+        self.assertEqual(len(self._meus()), 1)
+
+    def test_rodada_e_tela(self):
+        from inteligencia import processamento
+        hoje = webapp._hoje_cuiaba().isoformat()
+        amanha = (webapp._hoje_cuiaba() + timedelta(days=2)).isoformat()
+        conn = models.get_db()
+        conn.execute("INSERT OR REPLACE INTO fito_indice_diario (site_name, doenca_en, data, iih, iih_faixa, protecao,"
+                     " qualidade) VALUES (?, ?, ?, 10, 'Baixo', 0, '{}')", (self.SITE, self.DOENCA, hoje))
+        conn.execute("INSERT OR REPLACE INTO fito_previsao_diaria (site_name, doenca_en, data_rodada, data_alvo,"
+                     " dias_a_frente, irf, irf_faixa, protecao) VALUES (?, ?, ?, ?, 2, 70, 'Alto', 0)",
+                     (self.SITE, self.DOENCA, hoje, amanha))
+        conn.commit()
+        conn.close()
+        with mock.patch.object(models, "fito_ultimo_dia_indices", return_value=hoje):
+            r = processamento.rodar_alertas({self.SITE: ("om:x", None)}, completo=True)
+            self.assertGreaterEqual(r["alertas_novos"], 1)
+            processamento.rodar_alertas({self.SITE: ("om:x", None)})  # de novo no mesmo dia: nao repete
+        meus = self._meus()
+        self.assertEqual([a["regra_codigo"] for a in meus], ["preparar_aplicacao"])
+        self.assertIn("IRF 70", meus[0]["mensagem"])
+        c = self._logado(models.MASTER_PRINCIPAL)
+        html = c.get("/inteligencia").get_data(as_text=True)
+        self.assertIn('id="alertas"', html)
+        self.assertIn("Preparar aplicação", html)
+        self.assertIn('id="regra-falta_dado"', html)
+        r = c.post(f"/inteligencia/alerta/{meus[0]['id']}/visto", headers={"X-Autosave": "1"})
+        self.assertEqual(r.get_json()["estado"], "visto")
+        self.assertEqual(self._meus()[0]["estado"], "visto")
+        r = c.post("/inteligencia/regra/preparar_aplicacao", headers={"X-Autosave": "1"},
+                   data={"ativo": "1", "gravidade": "media", "p_irf_min": "60", "p_protecao_max": "0,5"})
+        self.assertTrue(r.get_json()["ok"])
+        regra = next(x for x in models.fito_regras_alerta() if x["codigo"] == "preparar_aplicacao")
+        self.assertEqual((regra["gravidade"], regra["parametros"]), ("media", {"irf_min": 60, "protecao_max": 0.5}))
+        r = c.post("/inteligencia/regra/preparar_aplicacao", headers={"X-Autosave": "1"}, data={"p_irf_min": "300"})
+        self.assertFalse(r.get_json()["ok"])
+        admin = self._logado("Zzz Admin Fito")
+        self.assertNotEqual(admin.post(f"/inteligencia/alerta/{meus[0]['id']}/resolvido").status_code, 200)

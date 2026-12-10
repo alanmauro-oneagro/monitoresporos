@@ -53,7 +53,7 @@ import whatsapp
 import whatsapp_cloud_api
 import whatsapp_umbler
 import weather_forecast
-from inteligencia import analise as fito_analise, aplicacoes as fito_aplicacoes, clima_diario as fito_clima, clima_historico as fito_hist, eventos as fito_eventos, inoculo as fito_inoculo, protecao as fito_protecao, modelos as fito_modelos, processamento as fito_proc
+from inteligencia import alertas as fito_alertas, analise as fito_analise, aplicacoes as fito_aplicacoes, clima_diario as fito_clima, clima_historico as fito_hist, eventos as fito_eventos, inoculo as fito_inoculo, protecao as fito_protecao, modelos as fito_modelos, processamento as fito_proc
 import inmet_stations
 import virtual_farms
 import cotacao
@@ -4154,6 +4154,10 @@ def inteligencia():
     infeccao = (_fito_tela_eventos(escolhida, [doenca_escolhida], pontos)
                 if escolhida and escolhida["ponto"] and doenca_escolhida else [])
     completos = sum(1 for m in ativos if not m["falta"])
+    alertas, regras_alerta = _fito_tela_alertas(ativos, traducoes)
+    abertos = models.fito_alertas_abertos_por_fazenda()
+    for l in fazendas:
+        l["alertas"] = abertos.get(l["site_name"], 0)
     return render_template(
         "inteligencia.html", modelos=ativos, grupos_modelos=grupos_modelos, grupos=fito_modelos.GRUPOS,
         rotulos={c[0]: c for c in fito_modelos.CAMPOS}, completos=completos,
@@ -4164,6 +4168,9 @@ def inteligencia():
         protecao_param=fito_protecao.parametros(doenca_escolhida or {}),
         ultimo_dia=models.get_setting("fito_ultimo_dia"), analise=analise, campo=campo, historico=historico,
         inicio_historico=fito_inoculo.INICIO_HISTORICO, limite_arquivo=weather_forecast.LIMITE_ARQUIVO,
+        alertas=alertas, regras_alerta=regras_alerta, gravidades=fito_alertas.GRAVIDADES,
+        parametros_alerta=fito_alertas.PARAMETROS,
+        alertas_fazenda=[a for a in alertas if escolhida and a["site_name"] == escolhida["site_name"]],
     )
 
 
@@ -4188,6 +4195,63 @@ def inteligencia_modelo_salvar(modelo_id):
         _fito_sincronizar_modelos()
         return _save_response("Modelo voltou a seguir Doenças e Culturas.", "inteligencia", extra={"reload": True})
     return _save_response("Modelo salvo.", "inteligencia")
+
+
+def _fito_tela_alertas(ativos, traducoes):
+    """Alertas dos ultimos 30 dias (e os ainda nao resolvidos), abertos primeiro, depois pela gravidade."""
+    regras = models.fito_regras_alerta()
+    por_codigo = {r["codigo"]: r for r in regras}
+    for r in regras:
+        r["texto"] = fito_alertas.descricao(r)
+    nomes = {m["doenca_en"]: m["nome_pt"] for m in ativos}
+    alertas = models.fito_alertas(desde=(_hoje_cuiaba() - timedelta(days=30)).isoformat())
+    for a in alertas:
+        a["nome_fazenda"] = _nome_exibicao(a["site_name"])
+        a["nome_doenca"] = (nomes.get(a["doenca_en"]) or (traducoes.get(a["doenca_en"]) or {}).get("nome_pt")
+                            or a["doenca_en"]) if a["doenca_en"] else ""
+        a["titulo"] = (por_codigo.get(a["regra_codigo"]) or {}).get("titulo", a["regra_codigo"])
+    estado = {"aberto": 0, "visto": 1, "resolvido": 2}
+    alertas.sort(key=lambda a: (estado.get(a["estado"], 3), fito_alertas.ORDEM_GRAVIDADE.get(a["gravidade"], 3),
+                                -int(a["data_ultima"].replace("-", "")), a["nome_fazenda"].lower()))
+    return alertas, regras
+
+
+@app.route("/inteligencia/alerta/<int:alerta_id>/<acao>", methods=["POST"])
+@login_required
+@master_required
+def inteligencia_alerta_marcar(alerta_id, acao):
+    if acao not in ("visto", "resolvido", "aberto") or not models.fito_alerta(alerta_id):
+        abort(404)
+    models.fito_marcar_alerta(alerta_id, acao, por=current_user.username)
+    return _save_response({"visto": "Marcado como visto.", "resolvido": "Marcado como resolvido.",
+                           "aberto": "Aberto de novo."}[acao], "inteligencia", extra={"estado": acao})
+
+
+@app.route("/inteligencia/regra/<codigo>", methods=["POST"])
+@login_required
+@master_required
+def inteligencia_regra_salvar(codigo):
+    regra = next((r for r in models.fito_regras_alerta() if r["codigo"] == codigo), None)
+    if not regra:
+        abort(404)
+    gravidade = request.form.get("gravidade", regra["gravidade"])
+    if gravidade not in dict(fito_alertas.GRAVIDADES):
+        return _save_response("Gravidade inválida.", "inteligencia", ok=False)
+    parametros = dict(regra["parametros"])
+    for chave in parametros:
+        if f"p_{chave}" not in request.form:
+            continue
+        rotulo, minimo, maximo, _fracao = fito_alertas.PARAMETROS.get(chave, (chave, None, None, False))
+        try:
+            valor = float(request.form[f"p_{chave}"].strip().replace(",", "."))
+        except ValueError:
+            return _save_response(f"{rotulo}: digite um número.", "inteligencia", ok=False)
+        if minimo is not None and not (minimo <= valor <= maximo):
+            return _save_response(f"{rotulo}: use um valor entre {minimo:g} e {maximo:g}.", "inteligencia", ok=False)
+        parametros[chave] = valor
+    models.fito_atualizar_regra_alerta(codigo, request.form.get("ativo") == "1", gravidade, parametros,
+                                       por=current_user.username)
+    return _save_response('Regra salva. Vale na próxima rodada (ou em "Processar agora").', "inteligencia")
 
 
 def _fito_situacao_historico(pontos):

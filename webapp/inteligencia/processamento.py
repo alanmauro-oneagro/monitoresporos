@@ -1,5 +1,5 @@
 """Processamento do motor: clima diario (E1), pressao de inoculo (E2), eventos e IIH (E3), IRF e
-previsao de 5 dias (E4). Um por vez; grava o log em
+previsao de 5 dias (E4), protecao (E5) e alertas (E6). Um por vez; grava o log em
 `fito_processamento`."""
 import threading
 from datetime import date, timedelta
@@ -7,8 +7,9 @@ from datetime import date, timedelta
 import models
 import weather_forecast
 
-from . import aplicacoes as aplicacoes_manejos, clima_diario, eventos, indices, inoculo, irf, protecao as protecao_mod
+from . import alertas as alertas_mod, aplicacoes as aplicacoes_manejos, clima_diario, eventos, indices, inoculo, irf, protecao as protecao_mod
 
+DIAS_ALERTAS = 30  # 1a vez / "Refazer todo o historico": simula os alertas dos ultimos 30 dias
 DIAS_REPROCESSAR = 15  # rodada diaria refaz os ultimos 15 dias (+ previsao); ponto novo = todo o historico guardado
 
 _trava = threading.Lock()
@@ -75,6 +76,10 @@ def rodar(resolver, tipo="diario", completo=False, disparado_por=None, extra=Non
         if fontes_inoculo:
             resumo.update(_rodar_inoculo(fontes_inoculo(), completo, erros))
         resumo.update(_rodar_eventos(ligacoes, pontos, completo, erros, doencas))
+        try:
+            resumo.update(rodar_alertas(ligacoes, completo))
+        except Exception as exc:
+            erros.append(f"alertas: {str(exc)[:200]}")
         models.fito_finalizar_processamento(proc, resumo, erros)
         return proc
     except Exception as exc:
@@ -203,3 +208,30 @@ def _rodar_eventos(ligacoes, pontos, completo, erros, doencas=None):
         _estado["pct"] = 75 + int(25 * i / max(1, len(itens)))
     return {"eventos": n_eventos, "indice_dias": n_dias, "previsao_dias": n_previsao, "modelos": len(modelos),
             "modelos_incompletos": incompletos, "aplicacoes": n_aplicacoes, "aplicacoes_sem_data": n_sem_data}
+
+
+def rodar_alertas(ligacoes, completo=False):
+    """Avalia as regras dia a dia, do ultimo dia avaliado (refeito) ate' o ultimo dia com indices; 1a vez ou
+    `completo` = apaga a lista e simula os ultimos DIAS_ALERTAS dias (modo sombra)."""
+    hoje = models.fito_ultimo_dia_indices()
+    if not hoje:
+        return {"alertas_novos": 0, "alertas_resolvidos": 0}
+    inicio_janela = (date.fromisoformat(hoje) - timedelta(days=DIAS_ALERTAS - 1)).isoformat()
+    ate = models.get_setting("fito_alertas_ate")
+    if completo or not ate:
+        models.fito_apagar_alertas()
+        inicio = inicio_janela
+    else:
+        inicio = max(min(ate, hoje), inicio_janela)
+    regras = models.fito_regras_alerta()
+    principais = {s: v[0] for s, v in ligacoes.items()}
+    dados = models.fito_dados_alertas(inicio, hoje)
+    novos = resolvidos = 0
+    dia = date.fromisoformat(inicio)
+    while dia.isoformat() <= hoje:
+        n, r = models.fito_aplicar_alertas(dia.isoformat(), alertas_mod.avaliar(dia.isoformat(), regras, dados,
+                                                                                principais))
+        novos, resolvidos = novos + n, resolvidos + r
+        dia += timedelta(days=1)
+    models.set_setting("fito_alertas_ate", hoje)
+    return {"alertas_novos": novos, "alertas_resolvidos": resolvidos}

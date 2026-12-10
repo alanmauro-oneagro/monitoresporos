@@ -1735,7 +1735,22 @@ setting `fito_protecao_padrao_v1`); fazenda = a maior protecao de qualquer talha
 (1 - protecao); IRF: x (1 - protecao do dia alvo, com a chuva prevista). Gravada em `fito_indice_diario.protecao` e
 `fito_previsao_diaria.protecao/protegido`. Tela: bloco `#aplicacoes`, coluna Proteção nas tabelas do IIH e do IRF, resumo
 "N aplicação(ões), N sem data". Teste `InteligenciaE5Test`.
-Proxima: E6 (alertas inteligentes), so' com aprovacao.
+**E6 -- alertas inteligentes** (aprovada pelo Alan, 10/12/2026; P8 = SO' na tela Inteligência, Master, modo sombra --
+cliente e relatorios nao mudam): `inteligencia/alertas.py` avalia, dia a dia e so' com o banco (`models.fito_dados_alertas`),
+as regras de `fito_regra_alerta` (semeadas por `_semear_regras_alerta`, so' as que faltam; editaveis no "⚙️ Regras dos
+alertas" -- ativo, gravidade, parametros, rota `inteligencia_regra_salvar`, salva sozinho): Preparar aplicação (algum dia
+d+1..d+5 com IRF >= 50 e protecao < 0,3), Vistoriar: possível infecção latente (evento com severidade >= 1 nos 3 dias e
+IIH >= 50), Inóculo crescente (tendencia "subindo" 3 dias seguidos), Proteção acabando (protegida hoje, < 0,2 em ate' 3
+dias e IRF >= 25 depois) e Falta de dado (tecnico, um por fazenda: sem leitura do BioScout >= 7 dias ou clima do dia da
+reserva com estacao oficial). `fito_alerta` + `models.fito_aplicar_alertas` = deduplicacao: chave fazenda+doenca+regra;
+enquanto `condicao`=1 so' atualiza; condicao acabou = resolvido pelo sistema (`resolvido_por` "sistema:<estado antes>");
+visto/resolvido na mao que piora (`nivel` > `nivel_visto`: faixa do IRF/IIH, status dos esporos, dias sem leitura)
+reabre; refazer o mesmo dia e' seguro. Rodada (`processamento.rodar_alertas`, depois dos indices): do ultimo dia avaliado
+(setting `fito_alertas_ate`) ate' o ultimo dia com indices; 1a vez / "Refazer todo o histórico" apaga a lista e simula 30
+dias. Tela: cartao `#alertas` no topo (filtros Abertos e vistos / Resolvidos / Todos; Visto/Resolver/Abrir por fetch,
+`inteligencia_alerta_marcar`), coluna Alertas na lista de fazendas e `#alertas-fazenda`. Cascatas de fazenda/doenca incluem
+`fito_alerta`. Teste `InteligenciaE6Test`.
+Proxima: E7 (relatorio semanal), so' com aprovacao.
 
 ## Notas / historico arquivado
 
