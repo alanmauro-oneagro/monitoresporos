@@ -7,7 +7,7 @@ from datetime import date, timedelta
 import models
 import weather_forecast
 
-from . import clima_diario, eventos, indices, inoculo, irf
+from . import aplicacoes as aplicacoes_manejos, clima_diario, eventos, indices, inoculo, irf, protecao as protecao_mod
 
 DIAS_REPROCESSAR = 15  # rodada diaria refaz os ultimos 15 dias (+ previsao); ponto novo = todo o historico guardado
 
@@ -162,6 +162,9 @@ def _rodar_eventos(ligacoes, pontos, completo, erros, doencas=None):
         else:
             modelos.append(m)
     ja_tem = models.fito_resumo_indices()
+    aplicacoes = aplicacoes_manejos.todas()
+    n_aplicacoes = sum(len(c) for c, _f in aplicacoes.values())
+    n_sem_data = sum(len(f) for _c, f in aplicacoes.values())
     cache, prob_cache, n_eventos, n_dias, n_previsao = {}, {}, 0, 0, 0
     itens = list(ligacoes.items())
     for i, (site, (principal, reserva)) in enumerate(itens, 1):
@@ -180,13 +183,14 @@ def _rodar_eventos(ligacoes, pontos, completo, erros, doencas=None):
                 doenca = m["doenca_en"]
                 novo = completo or (site, doenca) not in ja_tem
                 lista = eventos.detectar(m, horas, agora)
+                prot = protecao_mod.por_dia((aplicacoes.get(site) or ([], []))[0], m, horas)
                 n_eventos += models.fito_gravar_eventos(site, doenca, m["id"], lista, desde=None if novo else corte)
                 linhas = indices.calcular(
                     site, m, lista, {l["data"]: l for l in models.fito_inoculo(site, doenca)},
-                    eventos.horas_favoraveis_por_dia(m, horas), qualidade, primeiro, hoje)
+                    eventos.horas_favoraveis_por_dia(m, horas), qualidade, primeiro, hoje, protecao=prot)
                 if linhas and linhas[-1]["data"] == hoje:
                     previsao, valor, faixa = irf.prever(m, horas, lista, hoje, linhas[-1]["pressao_inoculo"],
-                                                        _prob_da_fazenda(principal, reserva, prob_cache))
+                                                        _prob_da_fazenda(principal, reserva, prob_cache), protecao=prot)
                     linhas[-1].update(irf=valor, irf_faixa=faixa)
                     n_previsao += models.fito_gravar_previsao([
                         {**d, "site_name": site, "doenca_en": doenca, "data_rodada": hoje, "modelo_id": m["id"],
@@ -198,4 +202,4 @@ def _rodar_eventos(ligacoes, pontos, completo, erros, doencas=None):
             erros.append(f"eventos {site}: {str(exc)[:200]}")
         _estado["pct"] = 75 + int(25 * i / max(1, len(itens)))
     return {"eventos": n_eventos, "indice_dias": n_dias, "previsao_dias": n_previsao, "modelos": len(modelos),
-            "modelos_incompletos": incompletos}
+            "modelos_incompletos": incompletos, "aplicacoes": n_aplicacoes, "aplicacoes_sem_data": n_sem_data}

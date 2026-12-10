@@ -2,7 +2,7 @@
 
 Por dia alvo:  irf_dia = 100 x favorabilidade x pressao de inoculo atual x (1 - protecao) x confianca
     favorabilidade = soma das severidades dos eventos PREVISTOS que terminam no dia (mesma deteccao da E3), teto 1;
-    pressao = a do IIH de hoje (ultima leitura dos 7 dias); protecao = 0 ate' a E5;
+    pressao = a do IIH de hoje (ultima leitura dos 7 dias); protecao = a do fungicida no dia alvo (E5);
     confianca = CONFIANCA_DISTANCIA[dias a frente] x desconto das horas que so' sao favoraveis por causa da chuva
                 (cada uma vale a probabilidade de chover no dia).
 IRF = o maior irf_dia dos 5 dias (0-100), faixas como o IIH. Parametros provisorios (P4)."""
@@ -19,7 +19,7 @@ def cortes(modelo):
     return [float(c) for c in _json(modelo.get("faixas_irf"), list(FAIXAS_PADRAO))][:3]
 
 
-def prever(modelo, horas, eventos_lista, hoje, pressao, prob_chuva):
+def prever(modelo, horas, eventos_lista, hoje, pressao, prob_chuva, protecao=None):
     """(dias [{data_alvo, dias_a_frente, horas_clima, horas_favoraveis, horas_so_chuva, severidade, chuva_mm,
     chuva_prob, confianca, favorabilidade, irf, irf_faixa}], irf, irf_faixa)."""
     cfg_cortes = cortes(modelo)
@@ -51,8 +51,10 @@ def prever(modelo, horas, eventos_lista, hoje, pressao, prob_chuva):
         if prob is not None and d["horas_favoraveis"]:
             confianca *= 1 - d["horas_so_chuva"] / d["horas_favoraveis"] * (1 - prob / 100)
         favorabilidade = min(1.0, sev.get(dia, 0))
-        irf_dia = round(100 * favorabilidade * (pressao or 0) * confianca, 1)
+        prot = ((protecao or {}).get(dia) or {}).get("protecao", 0.0)
+        irf_dia = round(100 * favorabilidade * (pressao or 0) * (1 - prot) * confianca, 1)
         dias.append({**d, "data_alvo": dia, "dias_a_frente": k, "chuva_mm": round(d["chuva_mm"], 2),
+                     "protecao": prot, "protegido": 1 if prot > 0 else 0,
                      "chuva_prob": prob, "severidade": round(sev.get(dia, 0), 3), "confianca": round(confianca, 3),
                      "favorabilidade": round(100 * favorabilidade, 1), "irf": irf_dia,
                      "irf_faixa": faixa(irf_dia, cfg_cortes)})

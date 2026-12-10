@@ -5,8 +5,8 @@
              proprio dia.
 
 severidade(dia) = soma das severidades dos eventos OBSERVADOS que terminaram no dia. pressao(dia) = a da pressao de
-inoculo (E2); dia sem leitura usa a ultima dos `DIAS_PRESSAO_VALIDA` dias anteriores, senao 0. Protecao = 0 ate' a E5
-(aplicacoes). Parametros provisorios (pendencia P4 do plano); `pesos` do modelo pode trazer "iih_referencia"."""
+inoculo (E2); dia sem leitura usa a ultima dos `DIAS_PRESSAO_VALIDA` dias anteriores, senao 0. Protecao = a do
+fungicida aplicado (E5, `protecao.por_dia`). Parametros provisorios (pendencia P4 do plano); `pesos` do modelo pode trazer "iih_referencia"."""
 import json
 from datetime import date, timedelta
 
@@ -60,7 +60,7 @@ def pressao_assumida(modelo):
     return 1.0 if valor is None else float(valor)
 
 
-def calcular(site, modelo, eventos, inoculo_por_dia, favoraveis, qualidade, inicio, fim):
+def calcular(site, modelo, eventos, inoculo_por_dia, favoraveis, qualidade, inicio, fim, protecao=None):
     """Linhas de `fito_indice_diario` de `inicio` a `fim` (dias observados). `favoraveis` = {dia: [favoraveis,
     horas]}, `qualidade` = {dia: {...}} (vai pro JSON), `inoculo_por_dia` = {dia: linha de fito_inoculo_diario};
     vazio = sem esporos dessa doenca na fazenda -> `pressao_assumida` todo dia."""
@@ -79,18 +79,21 @@ def calcular(site, modelo, eventos, inoculo_por_dia, favoraveis, qualidade, inic
         pressao = assumida
         if ultima_pressao and (date.fromisoformat(dia) - date.fromisoformat(ultima_pressao[0])).days <= DIAS_PRESSAO_VALIDA:
             pressao = ultima_pressao[1]
-        contribuicoes = (contribuicoes + [sev.get(dia, 0) * (pressao or 0)])[-cfg["janela"]:]
+        prot = (protecao or {}).get(dia) or {}
+        valor_prot = prot.get("protecao", 0.0)
+        contribuicoes = (contribuicoes + [sev.get(dia, 0) * (pressao or 0) * (1 - valor_prot)])[-cfg["janela"]:]
         soma = sum(c * cfg["decaimento"] ** k for k, c in enumerate(reversed(contribuicoes)))
         iih = round(min(100.0, 100 * soma / cfg["referencia"]), 1)
         fav = favoraveis.get(dia) or [0, 0]
         linhas.append({
             "site_name": site, "doenca_en": modelo["doenca_en"], "data": dia, "modelo_id": modelo["id"],
             "iih": iih, "iih_faixa": faixa(iih, cfg["cortes"]), "irf": None, "irf_faixa": None,
-            "pressao_inoculo": pressao, "protecao": None, "horas_favoraveis": fav[0],
+            "pressao_inoculo": pressao, "protecao": valor_prot, "horas_favoraveis": fav[0],
             "severidade_dia": round(sev.get(dia, 0), 3),
             "qualidade": json.dumps({**(qualidade.get(dia) or {}), "horas": fav[1],
                                      "dias_sem_leitura": ino.get("dias_sem_leitura"),
-                                     **({"pressao_assumida": True} if assumida is not None else {})},
+                                     **({"pressao_assumida": True} if assumida is not None else {}),
+                                     **({"aplicacao": prot["aplicacao"], "lavada": prot["lavada"]} if prot else {})},
                                     ensure_ascii=False),
         })
     return linhas

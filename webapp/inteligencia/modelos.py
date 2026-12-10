@@ -12,20 +12,25 @@ CAMPOS = (
     ("tolerancia_interrupcao_h", "Interrupção que não quebra o molhamento", "h", "E3"),
     ("janela_iih_dias", "Janela do IIH", "dias", "E3"),
     ("decaimento_iih", "Decaimento do IIH por dia (0 a 1)", "", "E3"),
-    ("residual_padrao_dias", "Residual padrão do fungicida", "dias", "E5"),
+    ("residual_padrao_dias", "Residual do fungicida químico", "dias", "E5"),
+    ("residual_biologico_dias", "Residual do fungicida biológico", "dias", "E5"),
     ("pressao_sem_monitoramento", "Pressão de inóculo assumida sem esporos no BioScout (0 a 1)", "", "E3"),
-    ("chuva_lavagem_mm", "Chuva que lava a aplicação", "mm", "E5"),
+    ("chuva_lavagem_mm", "Chuva que lava a aplicação (acumulada)", "mm", "E5"),
+    ("lavagem_horas", "Horas depois da aplicação em que a chuva lava", "h", "E5"),
+    ("lavagem_corte", "Quanto a chuva corta da proteção que sobra (0 a 1)", "", "E5"),
 )
 GRUPOS = (
     ("Condições de infecção", ("temp_min", "temp_otima_min", "temp_otima_max", "temp_max", "ur_min",
                                "chuva_molha_mm", "molhamento_min_h", "tolerancia_interrupcao_h")),
     ("Índices", ("janela_iih_dias", "decaimento_iih", "pressao_sem_monitoramento")),
-    ("Proteção da cultura", ("residual_padrao_dias", "chuva_lavagem_mm")),
+    ("Proteção da cultura", ("residual_padrao_dias", "residual_biologico_dias", "chuva_lavagem_mm", "lavagem_horas",
+                             "lavagem_corte")),
 )
 _LIMITES = {
     "temp_min": (-10, 50), "temp_otima_min": (-10, 50), "temp_otima_max": (-10, 50), "temp_max": (-10, 50),
     "ur_min": (0, 100), "chuva_molha_mm": (0, 50), "molhamento_min_h": (0, 72), "tolerancia_interrupcao_h": (0, 24),
     "janela_iih_dias": (1, 60), "decaimento_iih": (0, 1), "residual_padrao_dias": (0, 60), "chuva_lavagem_mm": (0, 200),
+    "residual_biologico_dias": (0, 60), "lavagem_horas": (1, 240), "lavagem_corte": (0, 1),
     "pressao_sem_monitoramento": (0, 1),
 }
 ROTULOS = {c[0]: c[1] for c in CAMPOS}

@@ -1724,7 +1724,18 @@ doencas do Brasil), tabela `fito_registro_campo`, `/fazendas?campo=<site>` volta
 +1) / Perigo nos 7 dias seguintes por faixa do IIH e dia com/sem evento; com campo = registro x maior IIH dos 14 dias
 antes. **Base para análise** `/inteligencia/base.csv[?doenca=]` (Master, ";" e virgula decimal, `models.fito_base_analise`;
 clima do principal ou da reserva). Cascatas de fazenda/doenca incluem `fito_registro_campo`. Teste `InteligenciaDadosAnaliseTest`.
-Proxima: E5 (aplicacoes + protecao; depende da decisao de E0), so' com aprovacao.
+**E5 -- aplicacoes + protecao** (aprovada pelo Alan, 10/12/2026): decisao P6 = a tela de Manejos NAO muda;
+`inteligencia/aplicacoes.converter` le "Dados de Aplicações" (`farm_aplicacoes`) a cada rodada, sem copia: data escrita
+ou "25DAP"/"DAP 25" + data de plantio do mesmo talhao (`farm_plantio`, mesma safra; sem talhao so' se a safra tem uma
+data); o que nao converte vai pra caixa `#aplicacoes-sem-data` da fazenda na Inteligência. `inteligencia/protecao.por_dia`
+(regra do Alan, provisoria P4): 14 d de residual quimico e biologico, linear de 100% a 0; chuva >= 50 mm nas 96 h
+depois (do meio-dia) corta 30% do que sobra (`models.FITO_PROTECAO_PADRAO`; campos do modelo `residual_padrao_dias`,
+`residual_biologico_dias`, `chuva_lavagem_mm`, `lavagem_horas`, `lavagem_corte` -- modelos antigos ganharam 1x pelo
+setting `fito_protecao_padrao_v1`); fazenda = a maior protecao de qualquer talhao. IIH: severidade x pressao x
+(1 - protecao); IRF: x (1 - protecao do dia alvo, com a chuva prevista). Gravada em `fito_indice_diario.protecao` e
+`fito_previsao_diaria.protecao/protegido`. Tela: bloco `#aplicacoes`, coluna Proteção nas tabelas do IIH e do IRF, resumo
+"N aplicação(ões), N sem data". Teste `InteligenciaE5Test`.
+Proxima: E6 (alertas inteligentes), so' com aprovacao.
 
 ## Notas / historico arquivado
 

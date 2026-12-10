@@ -174,7 +174,7 @@
                     <td>{{ p.resumo.pontos if p.resumo else '-' }}{% if p.resumo and p.resumo.sem_dados %} <span class="text-muted" title="{{ p.resumo.sem_dados | join('\n') }}">({{ p.resumo.sem_dados | length }} sem dados)</span>{% endif %}</td>
                     <td>{{ p.resumo.dias_gravados if p.resumo else '-' }}</td>
                     <td>{% if p.resumo and p.resumo.inoculo_dias is defined %}{{ p.resumo.inoculo_dias }} dia(s) · {{ p.resumo.inoculo_series }} série(s){% else %}-{% endif %}</td>
-                    <td>{% if p.resumo and p.resumo.indice_dias is defined %}{{ p.resumo.eventos }} evento(s) · {{ p.resumo.indice_dias }} dia(s){% if p.resumo.previsao_dias is defined %} · {{ p.resumo.previsao_dias }} previsão(ões){% endif %}{% if p.resumo.modelos is defined %}<div class="small text-muted">{{ p.resumo.modelos }} doença(s){% if p.resumo.modelos_incompletos %} · <span title="{{ p.resumo.modelos_incompletos | join('\n') }}">{{ p.resumo.modelos_incompletos | length }} com dado faltando</span>{% endif %}</div>{% endif %}{% else %}-{% endif %}</td>
+                    <td>{% if p.resumo and p.resumo.indice_dias is defined %}{{ p.resumo.eventos }} evento(s) · {{ p.resumo.indice_dias }} dia(s){% if p.resumo.previsao_dias is defined %} · {{ p.resumo.previsao_dias }} previsão(ões){% endif %}{% if p.resumo.modelos is defined %}<div class="small text-muted">{{ p.resumo.modelos }} doença(s){% if p.resumo.modelos_incompletos %} · <span title="{{ p.resumo.modelos_incompletos | join('\n') }}">{{ p.resumo.modelos_incompletos | length }} com dado faltando</span>{% endif %}{% if p.resumo.aplicacoes is defined %} · {{ p.resumo.aplicacoes }} aplicação(ões){% if p.resumo.aplicacoes_sem_data %}, {{ p.resumo.aplicacoes_sem_data }} sem data{% endif %}{% endif %}</div>{% endif %}{% else %}-{% endif %}</td>
                     <td>{{ (p.resumo.bioscout if p.resumo and p.resumo.bioscout else '-') | truncate(40) }}{% if p.resumo and p.resumo.clima_historico_dias is defined %}<div class="small text-muted">clima histórico: +{{ p.resumo.clima_historico_dias }} dia(s){% if p.resumo.clima_historico_faltam %}, faltam {{ p.resumo.clima_historico_faltam }}{% endif %}{% if p.resumo.clima_historico_cota %} (limite do dia){% endif %}</div>{% endif %}</td>
                     <td>{{ p.disparado_por or '-' }}</td>
                 </tr>
@@ -219,6 +219,37 @@
         {% endif %}
 
         {% if escolhida %}
+        {% if aplicacoes_fazenda and (aplicacoes_fazenda.convertidas or aplicacoes_fazenda.falhas) %}
+        <div id="aplicacoes" class="mb-3">
+            <h6 class="mb-1">🧴 Aplicações lidas de Manejos — {{ escolhida.nome }}</h6>
+            <p class="small text-muted mb-2">Lidas de "Dados de Aplicações" (a tela de Manejos não muda): data escrita ou "25DAP" + data de plantio do mesmo talhão. Proteção: 100% no dia, caindo até 0 no fim do residual (químico {{ '%g' % protecao_param.residual_padrao_dias }} d, biológico {{ '%g' % protecao_param.residual_biologico_dias }} d); chuva de {{ '%g' % protecao_param.chuva_lavagem_mm }} mm ou mais em {{ '%g' % protecao_param.lavagem_horas }} h corta {{ '%.0f' % (100 * protecao_param.lavagem_corte) }}% (regra provisória, P4). Vale a aplicação de qualquer talhão.</p>
+            {% if aplicacoes_fazenda.convertidas %}
+            <div class="table-responsive">
+            <table class="table table-sm align-middle mb-2 fito-tabela">
+                <thead><tr><th>Data</th><th>Escrito</th><th>Safra</th><th>Talhão</th><th>Tipo</th><th>Produtos</th></tr></thead>
+                <tbody>
+                {% for a in aplicacoes_fazenda.convertidas[-15:] | reverse %}
+                <tr>
+                    <td class="text-nowrap">{{ a.data[8:10] }}/{{ a.data[5:7] }}/{{ a.data[0:4] }}</td>
+                    <td>{{ a.origem_texto }}{% if a.dap is not none %} <span class="text-muted small">(plantio + {{ a.dap }} d)</span>{% endif %}</td>
+                    <td>{{ a.safra_titulo }}</td>
+                    <td>{{ a.talhao or '-' }}</td>
+                    <td>{{ a.tipos | map('replace', 'quimico', 'químico') | map('replace', 'biologico', 'biológico') | join(' + ') }}</td>
+                    <td class="small">{{ a.quimicos }}{% if a.quimicos and a.biologicos %}; {% endif %}{{ a.biologicos }}</td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+            </div>
+            {% endif %}
+            {% if aplicacoes_fazenda.falhas %}
+            <div class="alert alert-warning py-2 px-2 small mb-0" id="aplicacoes-sem-data">
+                <strong>{{ aplicacoes_fazenda.falhas | length }} aplicação(ões) sem data reconhecida</strong> — não entram na proteção. Complete em <a href="{{ url_for('fazendas') }}">Manejos</a> → Dados de Aplicações:
+                <ul class="mb-0 ps-3">{% for f in aplicacoes_fazenda.falhas %}<li>{{ f.safra_titulo }}{% if f.talhao %} · talhão {{ f.talhao }}{% endif %}: "{{ f.origem_texto or '(vazio)' }}" — {{ f.motivo }}</li>{% endfor %}</ul>
+            </div>
+            {% endif %}
+        </div>
+        {% endif %}
         <div id="painel">
         <h6 class="mt-3 mb-1">{{ escolhida.nome }} — todas as doenças do Brasil</h6>
         <p class="small text-muted mb-2">Das mais urgentes para as menos (IRF, depois IIH). IIH = infecções prováveis nos últimos dias (vistoriar); IRF = risco nos próximos 5 dias (preparar aplicação). Clique na doença para ver os detalhes.</p>
@@ -405,7 +436,7 @@
         </div>
         <div class="table-responsive">
             <table class="table table-sm align-middle mb-0 fito-tabela">
-                <thead><tr><th>Dia</th><th>Horas favoráveis</th><th>Regra atual</th><th>Evento</th><th>Severidade</th><th>Pressão usada</th><th>IIH</th><th>Faixa</th><th>Clima</th></tr></thead>
+                <thead><tr><th>Dia</th><th>Horas favoráveis</th><th>Regra atual</th><th>Evento</th><th>Severidade</th><th>Pressão usada</th><th>Proteção</th><th>IIH</th><th>Faixa</th><th>Clima</th></tr></thead>
                 <tbody>
                 {% for d in x.dias %}
                 <tr>
@@ -415,6 +446,7 @@
                     <td>{{ '✔' if d.tem_evento else '-' }}</td>
                     <td>{{ '%.2f' % d.severidade_dia if d.severidade_dia else '-' }}</td>
                     <td>{{ '%.2f' % d.pressao_inoculo if d.pressao_inoculo is not none else '-' }}{% if d.qualidade.pressao_assumida %} <span class="text-muted small">assumida</span>{% endif %}</td>
+                    <td>{% if d.protecao %}{{ '%.0f%%' % (100 * d.protecao) }}{% if d.qualidade.lavada %} <span class="text-muted small" title="chuva depois da aplicação">lavada</span>{% endif %}{% else %}-{% endif %}</td>
                     <td>{{ '%.0f' % d.iih if d.iih is not none else '-' }}</td>
                     <td>{{ d.iih_faixa or '-' }}</td>
                     <td class="small text-muted">{{ d.qualidade.horas or 0 }} h{% if d.qualidade.reserva %} ({{ d.qualidade.reserva }} da reserva){% endif %}</td>
@@ -426,10 +458,10 @@
         <div class="fw-semibold small mt-3 mb-1">Risco futuro (IRF) — próximos 5 dias
             {% if x.hoje.irf is not none %}<span class="badge {{ {'Baixo': 'bg-success', 'Médio': 'bg-warning text-dark', 'Alto': 'bg-danger', 'Muito alto': 'bg-dark'}.get(x.hoje.irf_faixa, 'bg-secondary') }} ms-1">IRF {{ '%.0f' % x.hoje.irf }} · {{ x.hoje.irf_faixa }}</span>{% endif %}
         </div>
-        <p class="small text-muted mb-1">IRF do dia = favorabilidade (eventos previstos) × pressão de inóculo de hoje{% if x.previsao %} ({{ '%.2f' % x.previsao[0].pressao if x.previsao[0].pressao is not none else 'sem leitura' }}){% endif %} × confiança (cai com a distância do dia; horas que só são favoráveis por causa da chuva valem a probabilidade de chover). IRF = o maior dos 5 dias. Proteção por aplicação entra na etapa 5.</p>
+        <p class="small text-muted mb-1">IRF do dia = favorabilidade (eventos previstos) × pressão de inóculo de hoje{% if x.previsao %} ({{ '%.2f' % x.previsao[0].pressao if x.previsao[0].pressao is not none else 'sem leitura' }}){% endif %} × confiança (cai com a distância do dia; horas que só são favoráveis por causa da chuva valem a probabilidade de chover). IRF = o maior dos 5 dias. Com fungicida aplicado, multiplica por (1 − proteção do dia).</p>
         <div class="table-responsive">
             <table class="table table-sm align-middle mb-2 fito-tabela">
-                <thead><tr><th>Dia</th><th>Horas favoráveis</th><th>Evento previsto</th><th>Chuva (mm)</th><th>Prob. chuva</th><th>Confiança</th><th>Favorabilidade</th><th>IRF do dia</th></tr></thead>
+                <thead><tr><th>Dia</th><th>Horas favoráveis</th><th>Evento previsto</th><th>Chuva (mm)</th><th>Prob. chuva</th><th>Confiança</th><th>Favorabilidade</th><th>Proteção</th><th>IRF do dia</th></tr></thead>
                 <tbody>
                 {% for p in x.previsao %}
                 <tr>
@@ -440,10 +472,11 @@
                     <td>{{ '%.0f%%' % p.chuva_prob if p.chuva_prob is not none else '-' }}</td>
                     <td>{{ '%.2f' % p.confianca }}</td>
                     <td>{{ '%.0f' % p.favorabilidade }}</td>
+                    <td>{{ '%.0f%%' % (100 * p.protecao) if p.protecao else '-' }}</td>
                     <td>{{ '%.0f' % p.irf }} <span class="text-muted small">{{ p.irf_faixa }}</span></td>
                 </tr>
                 {% else %}
-                <tr><td colspan="8" class="text-muted small">Sem previsão gravada.</td></tr>
+                <tr><td colspan="9" class="text-muted small">Sem previsão gravada.</td></tr>
                 {% endfor %}
                 </tbody>
             </table>

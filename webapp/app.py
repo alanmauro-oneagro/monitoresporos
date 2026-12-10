@@ -53,7 +53,7 @@ import whatsapp
 import whatsapp_cloud_api
 import whatsapp_umbler
 import weather_forecast
-from inteligencia import analise as fito_analise, clima_diario as fito_clima, clima_historico as fito_hist, eventos as fito_eventos, inoculo as fito_inoculo, modelos as fito_modelos, processamento as fito_proc
+from inteligencia import analise as fito_analise, aplicacoes as fito_aplicacoes, clima_diario as fito_clima, clima_historico as fito_hist, eventos as fito_eventos, inoculo as fito_inoculo, protecao as fito_protecao, modelos as fito_modelos, processamento as fito_proc
 import inmet_stations
 import virtual_farms
 import cotacao
@@ -4131,6 +4131,14 @@ def inteligencia():
                             "perigo": next((d["limiar_perigo"] for d in reversed(gravado) if d["limiar_perigo"]), None),
                             "atencao": next((d["limiar_atencao"] for d in reversed(gravado) if d["limiar_atencao"]), None)},
             })
+    aplicacoes_fazenda = None
+    if escolhida:
+        convertidas, falhas = fito_aplicacoes.converter(
+            models.get_all_farm_aplicacoes().get(escolhida["site_name"], {}),
+            models.get_all_farm_plantio().get(escolhida["site_name"], {}))
+        for a in convertidas + falhas:
+            a["safra_titulo"] = SAFRA_LABELS.get(a["safra"], a["safra"])
+        aplicacoes_fazenda = {"convertidas": convertidas, "falhas": falhas}
     analise = campo = None
     if doenca_escolhida:
         # Analise sem registro de campo (esporos depois do risco) e com o campo, da doenca em todas as fazendas.
@@ -4152,6 +4160,8 @@ def inteligencia():
         culturas=models.get_culturas_ativas(), processamentos=models.fito_processamentos(10), fazendas=fazendas,
         escolhida=escolhida, painel=painel, doenca_escolhida=doenca_escolhida, dias=dias, inoculo=inoculo,
         infeccao=infeccao, hoje=_hoje_cuiaba().isoformat(), hora_fito=HORA_FITO,
+        aplicacoes_fazenda=aplicacoes_fazenda,
+        protecao_param=fito_protecao.parametros(doenca_escolhida or {}),
         ultimo_dia=models.get_setting("fito_ultimo_dia"), analise=analise, campo=campo, historico=historico,
         inicio_historico=fito_inoculo.INICIO_HISTORICO, limite_arquivo=weather_forecast.LIMITE_ARQUIVO,
     )
