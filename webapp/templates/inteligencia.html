@@ -13,13 +13,92 @@
 .fito-tabela td, .fito-tabela th { white-space: nowrap; }
 .fito-tabela tr.previsto td { color: #6c757d; font-style: italic; }
 .fito-tabela tr.selecionada td { background: #e8f5e9; }
+.fito-alertas td.msg { white-space: normal; min-width: 18rem; }
+.fito-alertas tr.estado-resolvido td { color: #6c757d; }
 </style>
+
+{% macro tabela_alertas(lista, id_tabela, com_fazenda=True) %}
+<div class="table-responsive">
+    <table class="table table-sm align-middle mb-0 fito-tabela fito-alertas" id="{{ id_tabela }}">
+        <thead><tr><th>Estado</th><th>Gravidade</th>{% if com_fazenda %}<th>Fazenda</th>{% endif %}<th>Doença</th><th>Alerta</th><th>Período</th><th></th></tr></thead>
+        <tbody>
+        {% for a in lista %}
+        <tr class="estado-{{ a.estado }}" data-estado="{{ a.estado }}" data-alerta="{{ a.id }}">
+            <td class="estado-celula">{% if a.estado == 'aberto' %}<span class="badge bg-danger">{{ 'reaberto' if a.reaberto else 'aberto' }}</span>{% elif a.estado == 'visto' %}<span class="badge bg-secondary">visto</span>{% else %}<span class="badge bg-light text-dark border">resolvido{% if (a.resolvido_por or '').startswith('sistema') %} (condição acabou){% endif %}</span>{% endif %}</td>
+            <td>{% if a.tecnico %}<span class="badge bg-info text-dark">técnico</span>{% elif a.gravidade == 'alta' %}<span class="badge bg-danger">Alta</span>{% elif a.gravidade == 'media' %}<span class="badge bg-warning text-dark">Média</span>{% else %}<span class="badge bg-success">Baixa</span>{% endif %}</td>
+            {% if com_fazenda %}<td class="fw-semibold"><a href="{{ url_for('inteligencia', fazenda=a.site_name, doenca=a.doenca_en or None) }}#painel">{{ a.nome_fazenda }}</a></td>{% endif %}
+            <td>{{ a.nome_doenca or '-' }}</td>
+            <td class="msg"><strong>{{ a.titulo }}</strong><div class="small">{{ a.mensagem }}</div></td>
+            <td class="small">{{ a.data[8:10] }}/{{ a.data[5:7] }}{% if a.data_ultima != a.data %} – {{ a.data_ultima[8:10] }}/{{ a.data_ultima[5:7] }}{% endif %}{% if a.condicao %}<div class="text-muted">valendo</div>{% endif %}</td>
+            <td class="text-nowrap">
+                <button type="button" class="btn btn-sm btn-outline-secondary marcar-alerta" data-acao="visto" data-url="{{ url_for('inteligencia_alerta_marcar', alerta_id=a.id, acao='visto') }}" {% if a.estado != 'aberto' %}hidden{% endif %}>👁 Visto</button>
+                <button type="button" class="btn btn-sm btn-outline-success marcar-alerta" data-acao="resolvido" data-url="{{ url_for('inteligencia_alerta_marcar', alerta_id=a.id, acao='resolvido') }}" {% if a.estado == 'resolvido' %}hidden{% endif %}>✔ Resolver</button>
+                <button type="button" class="btn btn-sm btn-outline-danger marcar-alerta" data-acao="aberto" data-url="{{ url_for('inteligencia_alerta_marcar', alerta_id=a.id, acao='aberto') }}" {% if a.estado == 'aberto' %}hidden{% endif %}>↺ Abrir</button>
+            </td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endmacro %}
 
 <h4 class="mb-1">Inteligência Fitossanitária</h4>
 <div class="mb-3">
-    <span class="badge bg-secondary">Etapas 1 a 4 · modo sombra</span>
+    <span class="badge bg-secondary">Etapas 1 a 6 · modo sombra</span>
     <span class="badge bg-light text-dark border">{{ modelos | length }} doença(s) do Brasil · {{ completos }} com os dados completos</span>
     <span class="small text-muted ms-1">Só o Master vê. Nada daqui aparece para os clientes nem muda os relatórios atuais.</span>
+</div>
+
+{# ---------------- Alertas (E6) ---------------- #}
+<div class="card shadow-sm mb-3 fito-card" id="alertas">
+    <div class="card-body">
+        {% set n_abertos = alertas | selectattr('estado', 'equalto', 'aberto') | list | length %}
+        {% set n_vistos = alertas | selectattr('estado', 'equalto', 'visto') | list | length %}
+        {% set n_resolvidos = alertas | selectattr('estado', 'equalto', 'resolvido') | list | length %}
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+            <h6 class="mb-0">🚨 Alertas inteligentes <span class="badge bg-danger">{{ n_abertos }} aberto(s)</span> <span class="badge bg-secondary">{{ n_vistos }} visto(s)</span> <span class="badge bg-light text-dark border">{{ n_resolvidos }} resolvido(s) em 30 dias</span></h6>
+            <div class="btn-group btn-group-sm" role="group" id="filtro-alertas">
+                <button type="button" class="btn btn-outline-secondary active" data-filtro="pendentes">Abertos e vistos</button>
+                <button type="button" class="btn btn-outline-secondary" data-filtro="resolvido">Resolvidos</button>
+                <button type="button" class="btn btn-outline-secondary" data-filtro="todos">Todos</button>
+            </div>
+        </div>
+        <p class="small text-muted mb-2">Modo sombra: só o Master vê. O mesmo alerta não se repete enquanto a condição continua; quando ela acaba, ele é resolvido sozinho. Visto ou resolvido que piora volta a aberto. A 1ª rodada (e "Refazer todo o histórico") simula os últimos 30 dias.</p>
+        {% if alertas %}
+        {{ tabela_alertas(alertas, 'tabela-alertas') }}
+        <p class="small text-muted mt-2 mb-0" id="alertas-vazio" hidden>Nenhum alerta neste filtro.</p>
+        {% else %}
+        <p class="small text-muted mb-0">Nenhum alerta nos últimos 30 dias.</p>
+        {% endif %}
+
+        <details class="border-top pt-2 mt-3" id="regras-alerta">
+            <summary><span class="seta"></span><span class="fw-bold">⚙️ Regras dos alertas</span> <span class="small text-muted">(provisórias, P4)</span></summary>
+            {% for r in regras_alerta %}
+            <form method="post" action="{{ url_for('inteligencia_regra_salvar', codigo=r.codigo) }}" data-autosave class="border rounded p-2 mt-2" id="regra-{{ r.codigo }}">
+                <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                    <div class="form-check mb-0">
+                        <input class="form-check-input" type="checkbox" name="ativo" value="1" id="regra-{{ r.codigo }}-ativo" {% if r.ativo %}checked{% endif %}>
+                        <label class="form-check-label fw-semibold" for="regra-{{ r.codigo }}-ativo">{{ r.titulo }}</label>
+                    </div>
+                    {% if r.tecnico %}<span class="badge bg-info text-dark">técnico (só equipe)</span>{% endif %}
+                    <select class="form-select form-select-sm w-auto" name="gravidade" aria-label="Gravidade">
+                        {% for valor, nome in gravidades %}<option value="{{ valor }}" {% if r.gravidade == valor %}selected{% endif %}>{{ nome }}</option>{% endfor %}
+                    </select>
+                    <span class="autosave-status small text-muted"></span>
+                </div>
+                <div class="small text-muted mb-1">{{ r.texto }}</div>
+                <div class="fito-campos">
+                    {% for chave, valor in r.parametros.items() %}
+                    {% set p = parametros_alerta.get(chave, (chave, 0, 0, False)) %}
+                    <label>{{ p[0] }}{% if p[3] %} (0 a 1){% endif %}
+                        <input type="text" inputmode="decimal" class="form-control form-control-sm" name="p_{{ chave }}" value="{{ '%g' % valor }}">
+                    </label>
+                    {% endfor %}
+                </div>
+            </form>
+            {% endfor %}
+        </details>
+    </div>
 </div>
 
 {# ---------------- Modelos de doença ---------------- #}
@@ -196,7 +275,7 @@
         {% if fazendas %}
         <div class="table-responsive">
             <table class="table table-sm align-middle mb-0 fito-tabela">
-                <thead><tr><th>Fazenda</th><th>Clima de</th><th>Dias</th><th>Período</th><th>Último observado</th><th>Doenças</th><th>IIH alto</th><th>IRF alto</th><th></th></tr></thead>
+                <thead><tr><th>Fazenda</th><th>Clima de</th><th>Dias</th><th>Período</th><th>Último observado</th><th>Doenças</th><th>IIH alto</th><th>IRF alto</th><th>Alertas</th><th></th></tr></thead>
                 <tbody>
                 {% for f in fazendas %}
                 <tr class="{{ 'selecionada' if escolhida and escolhida.site_name == f.site_name else '' }}">
@@ -208,6 +287,7 @@
                     <td class="small">{{ f.com_indices }} com índices<div class="text-muted">{{ f.com_inoculo }} com esporos</div></td>
                     <td>{% for i in f.iih_alto[:3] %}<div class="text-nowrap small">{{ i.nome_pt }} <span class="text-muted">{{ '%.0f' % i.iih }}</span></div>{% else %}<span class="text-muted">-</span>{% endfor %}{% if f.iih_alto | length > 3 %}<div class="small text-muted">+ {{ f.iih_alto | length - 3 }}</div>{% endif %}</td>
                     <td>{% for i in f.irf_alto[:3] %}<div class="text-nowrap small">{{ i.nome_pt }} <span class="text-muted">{{ '%.0f' % i.irf }}</span></div>{% else %}<span class="text-muted">-</span>{% endfor %}{% if f.irf_alto | length > 3 %}<div class="small text-muted">+ {{ f.irf_alto | length - 3 }}</div>{% endif %}</td>
+                    <td>{% if f.alertas %}<a class="badge bg-danger text-decoration-none" href="{{ url_for('inteligencia', fazenda=f.site_name) }}#alertas-fazenda">{{ f.alertas }} aberto(s)</a>{% else %}<span class="text-muted">-</span>{% endif %}</td>
                     <td><a href="{{ url_for('inteligencia', fazenda=f.site_name) }}#painel">abrir</a></td>
                 </tr>
                 {% endfor %}
@@ -248,6 +328,12 @@
                 <ul class="mb-0 ps-3">{% for f in aplicacoes_fazenda.falhas %}<li>{{ f.safra_titulo }}{% if f.talhao %} · talhão {{ f.talhao }}{% endif %}: "{{ f.origem_texto or '(vazio)' }}" — {{ f.motivo }}</li>{% endfor %}</ul>
             </div>
             {% endif %}
+        </div>
+        {% endif %}
+        {% if alertas_fazenda %}
+        <div id="alertas-fazenda" class="mb-3">
+            <h6 class="mt-3 mb-1">🚨 Alertas — {{ escolhida.nome }}</h6>
+            {{ tabela_alertas(alertas_fazenda, 'tabela-alertas-fazenda', com_fazenda=False) }}
         </div>
         {% endif %}
         <div id="painel">
@@ -502,6 +588,57 @@
         {% endif %}
     </div>
 </div>
+<script>
+(function () {
+    var filtro = "pendentes";
+    function aplicarFiltro() {
+        var tabela = document.getElementById("tabela-alertas");
+        if (!tabela) return;
+        var visiveis = 0;
+        tabela.querySelectorAll("tbody tr").forEach(function (tr) {
+            var e = tr.dataset.estado;
+            var mostra = filtro === "todos" || (filtro === "resolvido" ? e === "resolvido" : e !== "resolvido");
+            tr.hidden = !mostra;
+            if (mostra) visiveis++;
+        });
+        var vazio = document.getElementById("alertas-vazio");
+        if (vazio) vazio.hidden = visiveis > 0;
+    }
+    document.querySelectorAll("#filtro-alertas [data-filtro]").forEach(function (b) {
+        b.addEventListener("click", function () {
+            filtro = b.dataset.filtro;
+            document.querySelectorAll("#filtro-alertas [data-filtro]").forEach(function (x) { x.classList.toggle("active", x === b); });
+            aplicarFiltro();
+        });
+    });
+    var rotulos = {aberto: '<span class="badge bg-danger">aberto</span>', visto: '<span class="badge bg-secondary">visto</span>',
+                   resolvido: '<span class="badge bg-light text-dark border">resolvido</span>'};
+    document.addEventListener("click", function (ev) {
+        var botao = ev.target.closest(".marcar-alerta");
+        if (!botao) return;
+        botao.disabled = true;
+        fetch(botao.dataset.url, {method: "POST", headers: {"X-Autosave": "1"}, credentials: "same-origin"})
+            .then(function (r) { return r.json(); })
+            .then(function (j) {
+                if (!j.ok) return;
+                var id = botao.closest("tr").dataset.alerta;
+                document.querySelectorAll('tr[data-alerta="' + id + '"]').forEach(function (tr) {
+                    tr.dataset.estado = j.estado;
+                    tr.className = "estado-" + j.estado;
+                    tr.querySelector(".estado-celula").innerHTML = rotulos[j.estado];
+                    tr.querySelectorAll(".marcar-alerta").forEach(function (b) {
+                        var a = b.dataset.acao;
+                        b.hidden = (a === "visto" && j.estado !== "aberto") || (a === "resolvido" && j.estado === "resolvido")
+                            || (a === "aberto" && j.estado === "aberto");
+                    });
+                });
+                aplicarFiltro();
+            })
+            .finally(function () { botao.disabled = false; });
+    });
+    aplicarFiltro();
+})();
+</script>
 {% if inoculo or infeccao %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.js"></script>
 <script>

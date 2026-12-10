@@ -2,7 +2,7 @@
 
 > Documento de análise e proposta. **Nenhum código, tabela ou dado foi alterado.**
 > Data da análise: 09/12/2026, branch `main`.
-> **Andamento:** E1 (fundação), E2 (pressão de inóculo), E3 (eventos + IIH) e E4 (IRF + previsão de 5 dias) aprovadas e entregues em 09-10/12/2026; em 10/12/2026 o motor passou a cobrir **todas as doenças do Brasil** de Doenças e Culturas (pedido do Alan), com busca dos dados faltantes, germinação sem cópia, clima histórico desde 10/2025, registro de campo e análises; E5 (aplicações + proteção) entregue em 10/12/2026 — ver a seção 6.
+> **Andamento:** E1 (fundação), E2 (pressão de inóculo), E3 (eventos + IIH) e E4 (IRF + previsão de 5 dias) aprovadas e entregues em 09-10/12/2026; em 10/12/2026 o motor passou a cobrir **todas as doenças do Brasil** de Doenças e Culturas (pedido do Alan), com busca dos dados faltantes, germinação sem cópia, clima histórico desde 10/2025, registro de campo e análises; E5 (aplicações + proteção) e E6 (alertas, só na tela do Master) entregues em 10/12/2026 — ver a seção 6.
 > As afirmações sobre o sistema atual vêm do código e dos arquivos do repositório. O que não pôde ser confirmado está marcado como **⚠ PENDÊNCIA**.
 
 ---
@@ -692,6 +692,12 @@ Cada etapa vai para o QAP, é validada e só então vai para produção. Nenhuma
 - Decisão P6: **a tela de Manejos não muda**. O motor lê "Dados de Aplicações" a cada rodada (`inteligencia/aplicacoes.py`), sem copiar para outra tabela: data escrita vira data; "25DAP" (ou "25 DAP"/"DAP 25") vira data pela data de plantio do mesmo talhão em Dados de Plantio da mesma safra (sem talhão, só se a safra tem uma data de plantio). O que não converte aparece na tela Inteligência com o motivo, para completar em Manejos. As tabelas `fito_aplicacao`/`fito_produto_residual` do plano original não foram criadas (evita dado duplicado).
 - Regra de proteção (Alan, provisória até P4): 14 dias de residual para químico e biológico, caindo de 100% a 0; chuva acumulada de 50 mm ou mais nas 96 h depois da aplicação (contadas do meio-dia) corta 30% da proteção que sobra. Campos editáveis por doença em "Proteção da cultura" (`residual_padrao_dias`, `residual_biologico_dias`, `chuva_lavagem_mm`, `lavagem_horas`, `lavagem_corte`). Proteção da fazenda = a maior entre as aplicações de qualquer talhão.
 - IIH: cada dia conta severidade × pressão × (1 − proteção). IRF: irf_dia × (1 − proteção do dia alvo); a previsão usa a chuva prevista para a lavagem. Proteção gravada em `fito_indice_diario.protecao` e `fito_previsao_diaria.protecao`/`protegido`.
+
+**E6 — alertas inteligentes (10/12/2026, aprovada pelo Alan):**
+- Decisão P8: **só na tela Inteligência Fitossanitária, para o Master, em modo sombra**. Cliente, abas Alertas/Recomendações e relatórios não mudam.
+- Regras iniciais (provisórias, P4; editáveis na tela — ligar/desligar, gravidade e números): **Preparar aplicação** (algum dos próximos 5 dias com IRF ≥ 50 e proteção < 30%), **Vistoriar: possível infecção latente** (evento com severidade ≥ 1 nos últimos 3 dias e IIH ≥ 50), **Inóculo crescente** (esporos subindo 3 dias seguidos), **Proteção acabando** (protegida hoje, proteção < 20% em até 3 dias e IRF ≥ 25 depois) e **Falta de dado** (técnico, por fazenda: sem leitura do BioScout há 7 dias ou mais, ou clima do dia vindo da reserva quando a fazenda tem estação oficial).
+- Deduplicação: um alerta por fazenda + doença + regra enquanto a condição continua (só atualiza o texto e o período); a condição acabou = resolvido sozinho; visto ou resolvido na mão que piora (faixa do IRF/IIH, status dos esporos, dias sem leitura) volta a aberto. Estados aberto/visto/resolvido.
+- A 1ª rodada e "Refazer todo o histórico" simulam os últimos 30 dias (lista para o Alan revisar o período em sombra). As regras leem só o que já está gravado (índices, inóculo, eventos, previsões); nenhuma consulta nova de clima. Tabelas `fito_regra_alerta` e `fito_alerta` (com `condicao`, `nivel`, `nivel_visto` para a deduplicação).
 
 Ordem de segurança:
 - E1 a E4 só **leem** dados existentes e gravam em tabelas novas, com risco zero para os dados atuais.
