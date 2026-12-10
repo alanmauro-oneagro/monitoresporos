@@ -4008,6 +4008,39 @@ def _fito_tela_eventos(escolhida, ativos, pontos):
     return resultado
 
 
+def _fito_graficos_14_5(dias_clima, inoculo, infeccao):
+    """Series da fazenda escolhida na janela da aba Graficos (pedido do Alan, 10/12/2026): 14 dias ate' hoje + 5 de
+    previsao. Clima do ponto principal; esporos e IIH so' no passado; IRF do dia so' nos dias da previsao."""
+    hoje = _hoje_cuiaba()
+    datas = [(hoje + timedelta(days=k)).isoformat() for k in range(-13, 6)]
+    hoje_iso = hoje.isoformat()
+    clima = {d["data"]: d for d in dias_clima}
+
+    def serie(por_data, campo, filtro=lambda d: True):
+        return [por_data[d][campo] if d in por_data and filtro(d) else None for d in datas]
+
+    g = {"datas": datas, "hoje": hoje_iso, "previsao": 5,
+         "temp": serie(clima, "temp_media"), "temp_min": serie(clima, "temp_min"), "temp_max": serie(clima, "temp_max"),
+         "ur": serie(clima, "ur_media"), "chuva": serie(clima, "chuva_mm")}
+    if inoculo:
+        gravado = {d["data"]: d for d in inoculo[0]["gravado"]}
+        g["esporos"] = serie(gravado, "concentracao", lambda d: d <= hoje_iso)
+        g["atencao"] = inoculo[0]["grafico"]["atencao"]
+        g["perigo"] = inoculo[0]["grafico"]["perigo"]
+    if infeccao:
+        x = infeccao[0]
+        indices = {d["data"]: d for d in x["dias"]}
+        previsao = {p["data_alvo"]: p for p in x["previsao"]}
+        g["iih"] = serie(indices, "iih", lambda d: d <= hoje_iso)
+        g["irf"] = serie(previsao, "irf", lambda d: d > hoje_iso)
+        g["horas"] = [indices[d]["horas_favoraveis"] if d <= hoje_iso and d in indices
+                      else previsao[d]["horas_favoraveis"] if d > hoje_iso and d in previsao else None for d in datas]
+        g["protecao"] = [round(100 * (indices[d]["protecao"] or 0)) if d <= hoje_iso and d in indices
+                         else round(100 * (previsao[d]["protecao"] or 0)) if d > hoje_iso and d in previsao
+                         else None for d in datas]
+    return g
+
+
 _FITO_ORDEM_FAIXA = {"Muito alto": 3, "Alto": 2, "Médio": 1, "Baixo": 0}
 
 
@@ -4124,7 +4157,7 @@ def inteligencia():
                 r = refeito.get(d["data"])
                 d["confere"] = None if r is None else all(r[c] == d[c] for c in campos)
             inoculo.append({
-                "doenca_en": m["doenca_en"], "nome_pt": m["nome_pt"], "dias": recentes,
+                "doenca_en": m["doenca_en"], "nome_pt": m["nome_pt"], "dias": recentes, "gravado": gravado,
                 "grafico": {"datas": [d["data"] for d in gravado], "pressao": [d["pressao"] for d in gravado],
                             "media_7d": [d["media_7d"] for d in gravado],
                             "conc": [d["concentracao"] for d in gravado],
@@ -4153,6 +4186,7 @@ def inteligencia():
     historico = _fito_situacao_historico(pontos)
     infeccao = (_fito_tela_eventos(escolhida, [doenca_escolhida], pontos)
                 if escolhida and escolhida["ponto"] and doenca_escolhida else [])
+    graficos_fito = _fito_graficos_14_5(dias, inoculo, infeccao) if escolhida else None
     completos = sum(1 for m in ativos if not m["falta"])
     alertas, regras_alerta = _fito_tela_alertas(ativos, traducoes)
     abertos = models.fito_alertas_abertos_por_fazenda()
@@ -4163,6 +4197,9 @@ def inteligencia():
         rotulos={c[0]: c for c in fito_modelos.CAMPOS}, completos=completos,
         culturas=models.get_culturas_ativas(), processamentos=models.fito_processamentos(10), fazendas=fazendas,
         escolhida=escolhida, painel=painel, doenca_escolhida=doenca_escolhida, dias=dias, inoculo=inoculo,
+        graficos_fito=graficos_fito,
+        linha_escolhida=next((l for l in painel if doenca_escolhida
+                              and l["modelo"]["doenca_en"] == doenca_escolhida["doenca_en"]), None),
         infeccao=infeccao, hoje=_hoje_cuiaba().isoformat(), hora_fito=HORA_FITO,
         aplicacoes_fazenda=aplicacoes_fazenda,
         protecao_param=fito_protecao.parametros(doenca_escolhida or {}),
