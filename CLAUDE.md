@@ -1688,7 +1688,18 @@ faixas `faixas_irf` ou 25/50/75; provisorio, P4). Na rodada (`processamento._rod
 de `fito_indice_diario` e a previsao em `fito_previsao_diaria` (PK fazenda, doenca, data_rodada, data_alvo; rodadas
 antigas ficam). Tela: coluna "IIH / IRF", selo do IRF, quadro dos 5 dias e "Acerto das previsões" por faixa
 (`models.fito_acerto_previsoes`: dia alvo ja' passado com evento observado terminando nele -- desta fazenda e de todas).
-Cascatas iguais. Proxima: E5 (aplicacoes + protecao; depende da decisao de E0), so' com aprovacao.
+Cascatas iguais.
+**Todas as doencas do Brasil** (pedido do Alan, 10/12/2026): `app._fito_sincronizar_modelos` (na tela e antes de cada
+rodada) cria um modelo sombra pra cada doenca do grupo Brasil de Doenças e Culturas (`_fito_doencas_brasil`, mesma regra
+de pais de `_pais_de_cada_doenca`) com a germinacao/culturas de la' -- em branco = `_pesquisa_germinacao_por_cientifico`;
+sem nada = "⚠ falta" e fica fora da rodada (`modelos_incompletos` no resumo, nao e' erro). `fito_modelo_doenca.segue_cadastro`
+(`models.fito_sincronizar_doencas`): marcado = acompanha Doenças e Culturas (em branco la' nunca apaga); mudar condicao
+na tela (`fito_modelos.segue_cadastro`) solta; marcar de novo copia na hora (`reload`). So' fazendas do Brasil
+(`_fito_fazendas`). Doenca sem esporos na fazenda = `pressao_sem_monitoramento` do modelo (padrao 1, "assumida",
+`indices.pressao_assumida`). Tela: modelos por cultura (recolhidos), colunas "IIH alto"/"IRF alto" e, por fazenda,
+painel com todas as doencas (`_fito_painel`, `models.fito_painel_fazenda`, mais urgente primeiro) + detalhe de uma
+(`?doenca=`). Testes: `setUpClass` marca `fito_ultimo_dia` (a rodada automatica do agendador pegava a trava no meio).
+Proxima: E5 (aplicacoes + protecao; depende da decisao de E0), so' com aprovacao.
 
 ## Notas / historico arquivado
 

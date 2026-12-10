@@ -18,23 +18,44 @@
 <h4 class="mb-1">Inteligência Fitossanitária</h4>
 <div class="mb-3">
     <span class="badge bg-secondary">Etapas 1 a 4 · modo sombra</span>
+    <span class="badge bg-light text-dark border">{{ modelos | length }} doença(s) do Brasil · {{ completos }} com os dados completos</span>
     <span class="small text-muted ms-1">Só o Master vê. Nada daqui aparece para os clientes nem muda os relatórios atuais.</span>
 </div>
 
 {# ---------------- Modelos de doença ---------------- #}
 <div class="card shadow-sm mb-3 fito-card">
     <div class="card-body">
-        <h6 class="mb-2">Modelos de doença</h6>
-        <p class="small text-muted mb-2">Parâmetros provisórios até a validação agronômica (pendência P4 do plano). As alterações salvam sozinhas na versão atual; "Nova versão" guarda a atual e abre uma cópia para mudar.</p>
-        {% for m in modelos %}
+        <h6 class="mb-2">Modelos de doença — todas as doenças do Brasil</h6>
+        <p class="small text-muted mb-2">Cada doença do grupo Brasil em <a href="{{ url_for('admin_doencas') }}">Doenças e Culturas</a> tem um modelo, criado sozinho com a germinação e as culturas de lá. Enquanto "Seguir Doenças e Culturas" estiver marcado, o que mudar lá muda aqui; mudar temperatura, umidade, molhamento ou culturas aqui deixa o modelo independente. Doença com dado faltando não é calculada até completar. Parâmetros provisórios até a validação agronômica (pendência P4 do plano). "Nova versão" guarda a atual e abre uma cópia para mudar.</p>
+        {% for g in grupos_modelos %}
+        <details class="border-top pt-2 mt-2 grupo-modelos">
+            <summary>
+                <span class="seta"></span><span class="fw-bold grupo-toggle">🌱 {{ g.cultura or 'Sem cultura marcada' }}</span>
+                <span class="badge bg-light text-dark border ms-1">{{ g.modelos | length }} doença(s)</span>
+                {% set faltando = g.modelos | selectattr('falta') | list %}
+                {% if faltando %}<span class="badge bg-warning text-dark">⚠ {{ faltando | length }} com dado faltando</span>{% endif %}
+            </summary>
+            <div class="ps-3">
+        {% for m in g.modelos %}
         <details class="border-top pt-2 mt-2" id="modelo-{{ m.id }}">
             <summary>
                 <span class="seta"></span><span class="fw-bold farm-toggle">{{ m.nome_pt }}</span>
                 {% if m.nome_cientifico %}<span class="small text-muted fst-italic">({{ m.nome_cientifico }})</span>{% endif %}
                 <span class="badge bg-light text-dark border ms-1">versão {{ m.versao }}</span>
                 <span class="badge {{ 'bg-success' if m.modo == 'publicado' else 'bg-warning text-dark' }}">{{ 'publicado' if m.modo == 'publicado' else 'sombra' }}</span>
+                {% if m.segue_cadastro %}<span class="badge bg-info text-dark">segue Doenças e Culturas</span>{% else %}<span class="badge bg-secondary">ajustado aqui</span>{% endif %}
+                {% if not m.monitorada %}<span class="badge bg-light text-dark border" title="O BioScout nunca leu esporos desta doença: o IIH usa a pressão assumida do modelo">sem esporos no BioScout</span>{% endif %}
+                {% if m.falta %}<span class="badge bg-danger text-wrap text-start">⚠ falta: {{ m.falta | join(', ') }}</span>{% endif %}
             </summary>
+            {% if m.falta %}
+            <div class="alert alert-warning py-1 px-2 small mt-2 mb-0">Sem {{ m.falta | join(', ') }} a doença não é calculada. {% if m.segue_cadastro %}Complete a germinação em <a href="{{ url_for('admin_doencas') }}">Doenças e Culturas</a> (vem para cá sozinha) ou digite aqui.{% else %}Digite aqui.{% endif %}</div>
+            {% endif %}
             <form method="post" action="{{ url_for('inteligencia_modelo_salvar', modelo_id=m.id) }}" data-autosave class="mt-2">
+                <input type="hidden" name="segue_cadastro_enviado" value="1">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="segue_cadastro" value="1" id="m{{ m.id }}-segue" {% if m.segue_cadastro %}checked{% endif %}>
+                    <label class="form-check-label small" for="m{{ m.id }}-segue">Seguir Doenças e Culturas (temperaturas, umidade, molhamento, água livre e culturas)</label>
+                </div>
                 {% for titulo, campos in grupos %}
                 <div class="fw-semibold small mt-2 mb-1">{{ titulo }}</div>
                 <div class="fito-campos">
@@ -91,8 +112,11 @@
             </div>
             {% endif %}
         </details>
+        {% endfor %}
+            </div>
+        </details>
         {% else %}
-        <p class="text-muted small mb-0">Nenhum modelo cadastrado.</p>
+        <p class="text-muted small mb-0">Nenhuma doença do Brasil em Doenças e Culturas.</p>
         {% endfor %}
     </div>
 </div>
@@ -127,7 +151,7 @@
                     <td>{{ p.resumo.pontos if p.resumo else '-' }}{% if p.resumo and p.resumo.sem_dados %} <span class="text-muted" title="{{ p.resumo.sem_dados | join('\n') }}">({{ p.resumo.sem_dados | length }} sem dados)</span>{% endif %}</td>
                     <td>{{ p.resumo.dias_gravados if p.resumo else '-' }}</td>
                     <td>{% if p.resumo and p.resumo.inoculo_dias is defined %}{{ p.resumo.inoculo_dias }} dia(s) · {{ p.resumo.inoculo_series }} série(s){% else %}-{% endif %}</td>
-                    <td>{% if p.resumo and p.resumo.indice_dias is defined %}{{ p.resumo.eventos }} evento(s) · {{ p.resumo.indice_dias }} dia(s){% if p.resumo.previsao_dias is defined %} · {{ p.resumo.previsao_dias }} previsão(ões){% endif %}{% else %}-{% endif %}</td>
+                    <td>{% if p.resumo and p.resumo.indice_dias is defined %}{{ p.resumo.eventos }} evento(s) · {{ p.resumo.indice_dias }} dia(s){% if p.resumo.previsao_dias is defined %} · {{ p.resumo.previsao_dias }} previsão(ões){% endif %}{% if p.resumo.modelos is defined %}<div class="small text-muted">{{ p.resumo.modelos }} doença(s){% if p.resumo.modelos_incompletos %} · <span title="{{ p.resumo.modelos_incompletos | join('\n') }}">{{ p.resumo.modelos_incompletos | length }} com dado faltando</span>{% endif %}</div>{% endif %}{% else %}-{% endif %}</td>
                     <td>{{ (p.resumo.bioscout if p.resumo and p.resumo.bioscout else '-') | truncate(40) }}</td>
                     <td>{{ p.disparado_por or '-' }}</td>
                 </tr>
@@ -149,7 +173,7 @@
         {% if fazendas %}
         <div class="table-responsive">
             <table class="table table-sm align-middle mb-0 fito-tabela">
-                <thead><tr><th>Fazenda</th><th>Clima de</th><th>Dias</th><th>Período</th><th>Último observado</th><th>Inóculo</th><th>IIH / IRF</th><th></th></tr></thead>
+                <thead><tr><th>Fazenda</th><th>Clima de</th><th>Dias</th><th>Período</th><th>Último observado</th><th>Doenças</th><th>IIH alto</th><th>IRF alto</th><th></th></tr></thead>
                 <tbody>
                 {% for f in fazendas %}
                 <tr class="{{ 'selecionada' if escolhida and escolhida.site_name == f.site_name else '' }}">
@@ -158,9 +182,10 @@
                     <td>{{ f.resumo.dias or 0 }}</td>
                     <td>{% if f.resumo.primeiro %}{{ f.resumo.primeiro[8:10] }}/{{ f.resumo.primeiro[5:7] }}/{{ f.resumo.primeiro[2:4] }} – {{ f.resumo.ultimo[8:10] }}/{{ f.resumo.ultimo[5:7] }}/{{ f.resumo.ultimo[2:4] }}{% else %}-{% endif %}</td>
                     <td>{% if f.resumo.ultimo_observado %}{{ f.resumo.ultimo_observado[8:10] }}/{{ f.resumo.ultimo_observado[5:7] }}{% else %}-{% endif %}</td>
-                    <td>{% for i in f.inoculo %}<div class="text-nowrap">{{ i.nome_pt }}: {{ i.leituras }} leitura(s){% if i.ultima_leitura %}, última {{ i.ultima_leitura[8:10] }}/{{ i.ultima_leitura[5:7] }}{% endif %}</div>{% else %}<span class="text-muted">-</span>{% endfor %}</td>
-                    <td>{% for i in f.indices %}<div class="text-nowrap">{{ i.nome_pt }}: IIH {{ '%.0f' % i.iih if i.iih is not none else '-' }} ({{ i.iih_faixa or '-' }}) · IRF {{ '%.0f' % i.irf if i.irf is not none else '-' }} ({{ i.irf_faixa or '-' }}) · {{ i.eventos }} evento(s)</div>{% else %}<span class="text-muted">-</span>{% endfor %}</td>
-                    <td><a href="{{ url_for('inteligencia', fazenda=f.site_name) }}#clima-diario">ver dias</a></td>
+                    <td class="small">{{ f.com_indices }} com índices<div class="text-muted">{{ f.com_inoculo }} com esporos</div></td>
+                    <td>{% for i in f.iih_alto[:3] %}<div class="text-nowrap small">{{ i.nome_pt }} <span class="text-muted">{{ '%.0f' % i.iih }}</span></div>{% else %}<span class="text-muted">-</span>{% endfor %}{% if f.iih_alto | length > 3 %}<div class="small text-muted">+ {{ f.iih_alto | length - 3 }}</div>{% endif %}</td>
+                    <td>{% for i in f.irf_alto[:3] %}<div class="text-nowrap small">{{ i.nome_pt }} <span class="text-muted">{{ '%.0f' % i.irf }}</span></div>{% else %}<span class="text-muted">-</span>{% endfor %}{% if f.irf_alto | length > 3 %}<div class="small text-muted">+ {{ f.irf_alto | length - 3 }}</div>{% endif %}</td>
+                    <td><a href="{{ url_for('inteligencia', fazenda=f.site_name) }}#painel">abrir</a></td>
                 </tr>
                 {% endfor %}
                 </tbody>
@@ -168,6 +193,36 @@
         </div>
         {% else %}
         <p class="small text-muted mb-0">Nenhuma fazenda processada ainda. Use "Processar agora".</p>
+        {% endif %}
+
+        {% if escolhida %}
+        <div id="painel">
+        <h6 class="mt-3 mb-1">{{ escolhida.nome }} — todas as doenças do Brasil</h6>
+        <p class="small text-muted mb-2">Das mais urgentes para as menos (IRF, depois IIH). IIH = infecções prováveis nos últimos dias (vistoriar); IRF = risco nos próximos 5 dias (preparar aplicação). Clique na doença para ver os detalhes.</p>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0 fito-tabela">
+                <thead><tr><th>Doença</th><th>Esporos (pressão)</th><th>Tendência</th><th>Eventos 30 d</th><th>IIH</th><th>IRF (5 dias)</th></tr></thead>
+                <tbody>
+                {% set cores = {'Baixo': 'bg-success', 'Médio': 'bg-warning text-dark', 'Alto': 'bg-danger', 'Muito alto': 'bg-dark'} %}
+                {% for l in painel %}
+                <tr class="{{ 'selecionada' if doenca_escolhida and doenca_escolhida.doenca_en == l.modelo.doenca_en else '' }}">
+                    <td><a href="{{ url_for('inteligencia', fazenda=escolhida.site_name, doenca=l.modelo.doenca_en) }}#detalhe-doenca" class="fw-semibold">{{ l.modelo.nome_pt }}</a>
+                        {% if l.modelo.falta %}<span class="badge bg-danger ms-1" title="falta: {{ l.modelo.falta | join(', ') }}">⚠ dado faltando</span>{% endif %}</td>
+                    <td>{% if l.inoculo %}{{ '%.2f' % l.inoculo.pressao if l.inoculo.pressao is not none else 'sem leitura' }}{% if l.inoculo.concentracao is not none %} <span class="text-muted small">· {{ '%.1f' % l.inoculo.concentracao }}/m³</span>{% endif %}{% if l.inoculo.dias_sem_leitura %} <span class="text-muted small">· {{ l.inoculo.dias_sem_leitura }} d sem leitura</span>{% endif %}
+                        {% elif l.assumida %}<span class="text-muted small" title="Sem esporos desta doença na fazenda: o IIH usa a pressão assumida do modelo">assumida {{ '%g' % l.indice.pressao_inoculo }}</span>
+                        {% else %}<span class="text-muted">-</span>{% endif %}</td>
+                    <td>{{ {'subindo': '↗ subindo', 'caindo': '↘ caindo', 'estavel': '→ estável'}.get(l.inoculo.tendencia, '-') if l.inoculo else '-' }}</td>
+                    <td>{{ l.eventos if l.indice else '-' }}</td>
+                    <td>{% if l.indice.iih is not none and l.indice.iih is defined %}<span class="badge {{ cores.get(l.indice.iih_faixa, 'bg-secondary') }}">{{ '%.0f' % l.indice.iih }} · {{ l.indice.iih_faixa }}</span>{% else %}<span class="text-muted">-</span>{% endif %}</td>
+                    <td>{% if l.indice.irf is not none and l.indice.irf is defined %}<span class="badge {{ cores.get(l.indice.irf_faixa, 'bg-secondary') }}">{{ '%.0f' % l.indice.irf }} · {{ l.indice.irf_faixa }}</span>{% else %}<span class="text-muted">-</span>{% endif %}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="6" class="text-muted small">Nenhuma doença do Brasil com modelo.</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        </div>
         {% endif %}
 
         {% if escolhida and escolhida.ponto %}
@@ -198,7 +253,10 @@
         </div>
         {% endif %}
 
-        {% if escolhida %}
+        {% if escolhida and doenca_escolhida %}
+        <h5 class="mt-4 mb-0 pt-2 border-top" id="detalhe-doenca">{{ doenca_escolhida.nome_pt }}{% if doenca_escolhida.nome_cientifico %} <span class="small text-muted fst-italic">({{ doenca_escolhida.nome_cientifico }})</span>{% endif %}</h5>
+        {% endif %}
+        {% if escolhida and doenca_escolhida %}
         <div id="inoculo">
         {% for i in inoculo %}
         <h6 class="mt-4 mb-1">{{ escolhida.nome }} — pressão de inóculo · {{ i.nome_pt }}</h6>
@@ -226,12 +284,12 @@
             </table>
         </div>
         {% else %}
-        <p class="small text-muted mt-3 mb-0">Sem pressão de inóculo gravada para esta fazenda.</p>
+        <p class="small text-muted mt-3 mb-0">Sem esporos desta doença na fazenda (o BioScout não leu aqui nem nas estações do raio). O IIH e o IRF usam a pressão assumida do modelo ({{ '%g' % (doenca_escolhida.pressao_sem_monitoramento if doenca_escolhida.pressao_sem_monitoramento is not none else 1) }}).</p>
         {% endfor %}
         </div>
         {% endif %}
 
-        {% if escolhida %}
+        {% if escolhida and doenca_escolhida %}
         <div id="infeccao">
         {% for x in infeccao %}
         <h6 class="mt-4 mb-1">{{ escolhida.nome }} — eventos favoráveis e IIH · {{ x.nome_pt }}</h6>
@@ -274,7 +332,7 @@
                     <td>{{ '%d%%' % d.risco_atual if d.risco_atual is not none else '-' }}</td>
                     <td>{{ '✔' if d.tem_evento else '-' }}</td>
                     <td>{{ '%.2f' % d.severidade_dia if d.severidade_dia else '-' }}</td>
-                    <td>{{ '%.2f' % d.pressao_inoculo if d.pressao_inoculo is not none else '-' }}</td>
+                    <td>{{ '%.2f' % d.pressao_inoculo if d.pressao_inoculo is not none else '-' }}{% if d.qualidade.pressao_assumida %} <span class="text-muted small">assumida</span>{% endif %}</td>
                     <td>{{ '%.0f' % d.iih if d.iih is not none else '-' }}</td>
                     <td>{{ d.iih_faixa or '-' }}</td>
                     <td class="small text-muted">{{ d.qualidade.horas or 0 }} h{% if d.qualidade.reserva %} ({{ d.qualidade.reserva }} da reserva){% endif %}</td>
