@@ -1789,7 +1789,7 @@ def merge_duplicate_disease_translations(canonico_por_atual):
                 ("fungicida_ordem", "doenca"), ("fungicida_registro_bloqueado", "doenca"),
         ("fungicida_nota_doenca", "doenca"), ("fungicida_importado_item", "doenca"), ("fungicida_monitoramento", "doenca"),
         ("fito_modelo_doenca", "doenca_en"), ("fito_inoculo_diario", "doenca_en"),
-        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"),
+        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"), ("fito_previsao_diaria", "doenca_en"),
             ):
                 # OR IGNORE: se a canonica ja tiver uma linha com a mesma
                 # chave (tipo/idx/etc), mantem a dela -- o DELETE logo
@@ -1870,7 +1870,7 @@ def delete_disease_translation(display_name_en):
         ("fungicida_ordem", "doenca"), ("fungicida_registro_bloqueado", "doenca"),
         ("fungicida_nota_doenca", "doenca"), ("fungicida_importado_item", "doenca"), ("fungicida_monitoramento", "doenca"),
         ("fito_modelo_doenca", "doenca_en"), ("fito_inoculo_diario", "doenca_en"),
-        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"),
+        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"), ("fito_previsao_diaria", "doenca_en"),
     ):
         conn.execute(f"DELETE FROM {tabela} WHERE {coluna} = ?", (display_name_en,))
     conn.execute("DELETE FROM disease_translations WHERE display_name_en = ?", (display_name_en,))
@@ -3089,7 +3089,7 @@ _TABELAS_FUNGICIDA_DOENCA = (
     ("fungicida_registro_bloqueado", "doenca"), ("fungicida_nota_doenca", "doenca"),
     ("fungicida_importado_item", "doenca"), ("fungicida_monitoramento", "doenca"),
     ("fito_modelo_doenca", "doenca_en"), ("fito_inoculo_diario", "doenca_en"),
-        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"),
+        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"), ("fito_previsao_diaria", "doenca_en"),
 )
 
 
@@ -3605,6 +3605,7 @@ _VIRTUAL_FARM_RENAME_TABLES = (
     "site_country_overrides", "site_climate_notes", "ndvi_agendamento", "ndvi_whatsapp_ativos",
     "whatsapp_schedule_horarios", "site_solo_cache", "cliente_pontos", "planos_fazenda", "fazendas_dados",
     "fito_site_clima", "fito_inoculo_diario", "fito_evento_infeccao", "fito_indice_diario",
+    "fito_previsao_diaria",
 )
 
 
@@ -3712,6 +3713,7 @@ def delete_virtual_farm(site_name):
     conn.execute("DELETE FROM fito_inoculo_diario WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM fito_evento_infeccao WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM fito_indice_diario WHERE site_name = ?", (site_name,))
+    conn.execute("DELETE FROM fito_previsao_diaria WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM weather_station_overrides WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM farm_ndvi_area WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM farm_ndvi_car WHERE site_name = ?", (site_name,))
@@ -5317,6 +5319,22 @@ def _criar_tabelas_fito(conn):
             PRIMARY KEY (site_name, doenca_en, data)
         );
 
+        CREATE TABLE IF NOT EXISTS fito_previsao_diaria (
+            site_name TEXT NOT NULL,
+            doenca_en TEXT NOT NULL,
+            data_rodada TEXT NOT NULL,
+            data_alvo TEXT NOT NULL,
+            modelo_id INTEGER,
+            dias_a_frente INTEGER,
+            favorabilidade REAL, irf REAL, irf_faixa TEXT,
+            horas_clima INTEGER, horas_favoraveis INTEGER, horas_so_chuva INTEGER,
+            severidade REAL, chuva_mm REAL, chuva_prob REAL, confianca REAL,
+            pressao REAL,
+            protegido INTEGER,
+            calculado_em TEXT,
+            PRIMARY KEY (site_name, doenca_en, data_rodada, data_alvo)
+        );
+
         CREATE TABLE IF NOT EXISTS fito_processamento (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             tipo TEXT NOT NULL,
@@ -5634,11 +5652,70 @@ def fito_resumo_indices():
         "  ORDER BY j.data DESC LIMIT 1) AS iih,"
         " (SELECT iih_faixa FROM fito_indice_diario j WHERE j.site_name = i.site_name AND j.doenca_en = i.doenca_en"
         "  ORDER BY j.data DESC LIMIT 1) AS iih_faixa,"
+        " (SELECT irf FROM fito_indice_diario j WHERE j.site_name = i.site_name AND j.doenca_en = i.doenca_en"
+        "  ORDER BY j.data DESC LIMIT 1) AS irf,"
+        " (SELECT irf_faixa FROM fito_indice_diario j WHERE j.site_name = i.site_name AND j.doenca_en = i.doenca_en"
+        "  ORDER BY j.data DESC LIMIT 1) AS irf_faixa,"
         " (SELECT COUNT(*) FROM fito_evento_infeccao e WHERE e.site_name = i.site_name AND e.doenca_en = i.doenca_en"
         "  AND e.origem = 'observado') AS eventos"
         " FROM fito_indice_diario i GROUP BY i.site_name, i.doenca_en").fetchall()
     conn.close()
     return {(r["site_name"], r["doenca_en"]): dict(r) for r in rows}
+
+
+_FITO_PREVISAO_COLUNAS = ("site_name", "doenca_en", "data_rodada", "data_alvo", "modelo_id", "dias_a_frente",
+                          "favorabilidade", "irf", "irf_faixa", "horas_clima", "horas_favoraveis", "horas_so_chuva",
+                          "severidade", "chuva_mm", "chuva_prob", "confianca", "pressao", "protegido", "calculado_em")
+
+
+def fito_gravar_previsao(linhas):
+    """Previsao de uma rodada (substitui a do mesmo dia de rodada; as de rodadas anteriores ficam, pra comparar
+    com o que aconteceu)."""
+    if not linhas:
+        return 0
+    agora = _agora_cuiaba()
+    conn = get_db()
+    conn.executemany(
+        f"INSERT OR REPLACE INTO fito_previsao_diaria ({', '.join(_FITO_PREVISAO_COLUNAS)})"
+        f" VALUES ({', '.join('?' * len(_FITO_PREVISAO_COLUNAS))})",
+        [tuple({**l, "calculado_em": agora}.get(c) for c in _FITO_PREVISAO_COLUNAS) for l in linhas])
+    conn.commit()
+    conn.close()
+    return len(linhas)
+
+
+def fito_previsao(site_name, doenca_en, data_rodada=None):
+    """Previsao da rodada `data_rodada` (None = a mais recente)."""
+    conn = get_db()
+    if data_rodada is None:
+        row = conn.execute("SELECT MAX(data_rodada) FROM fito_previsao_diaria WHERE site_name = ? AND doenca_en = ?",
+                           (site_name, doenca_en)).fetchone()
+        data_rodada = row[0] if row else None
+    rows = conn.execute(
+        "SELECT * FROM fito_previsao_diaria WHERE site_name = ? AND doenca_en = ? AND data_rodada = ?"
+        " ORDER BY data_alvo", (site_name, doenca_en, data_rodada)).fetchall() if data_rodada else []
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def fito_acerto_previsoes(antes_de, site_name=None, doenca_en=None):
+    """Acerto por faixa do IRF previsto pro dia: {faixa: {previsoes, com_evento}} -- previsoes de dias ja' passados
+    (data_alvo < antes_de) com o dia calculado; "com evento" = evento observado terminou naquele dia."""
+    sql = ("SELECT p.irf_faixa AS faixa, COUNT(*) AS previsoes,"
+           " SUM(CASE WHEN i.severidade_dia > 0 THEN 1 ELSE 0 END) AS com_evento"
+           " FROM fito_previsao_diaria p JOIN fito_indice_diario i ON i.site_name = p.site_name"
+           " AND i.doenca_en = p.doenca_en AND i.data = p.data_alvo WHERE p.data_alvo < ?")
+    args = [antes_de]
+    if site_name:
+        sql += " AND p.site_name = ?"
+        args.append(site_name)
+    if doenca_en:
+        sql += " AND p.doenca_en = ?"
+        args.append(doenca_en)
+    conn = get_db()
+    rows = conn.execute(sql + " GROUP BY p.irf_faixa", args).fetchall()
+    conn.close()
+    return {r["faixa"]: {"previsoes": r["previsoes"], "com_evento": r["com_evento"] or 0} for r in rows}
 
 
 def fito_iniciar_processamento(tipo, disparado_por=None):

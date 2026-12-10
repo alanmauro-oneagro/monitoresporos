@@ -1,4 +1,4 @@
-"""Inteligencia Fitossanitaria, etapas E1, E2 e E3 (aprovadas pelo Alan em 09/12/2026): modelo da mancha-alvo em modo sombra,
+"""Inteligencia Fitossanitaria, etapas E1 a E4 (aprovadas pelo Alan em 09/12/2026): modelo da mancha-alvo em modo sombra,
 clima diario consolidado por ponto de clima, processamento diario (busca BioScout + clima) e a tela do Master.
 
 Rodar a partir de webapp/:  python -m unittest tests.test_inteligencia
@@ -18,7 +18,7 @@ import models  # noqa: E402
 import weather_forecast  # noqa: E402
 import data_reader  # noqa: E402
 import virtual_farms  # noqa: E402
-from inteligencia import clima_diario, eventos, indices, inoculo  # noqa: E402
+from inteligencia import clima_diario, eventos, indices, inoculo, irf  # noqa: E402
 
 LAT, LON = -13.1111, -55.2222
 
@@ -495,3 +495,76 @@ class InteligenciaE3ProcessamentoTest(unittest.TestCase):
             self.assertIn("falta molhamento_min_h", " ".join(p["erros"]))
         finally:
             models.fito_atualizar_modelo(m["id"], {"molhamento_min_h": m["molhamento_min_h"]}, por="teste")
+
+
+class InteligenciaE4Test(unittest.TestCase):
+    """IRF: risco dos proximos 5 dias e o acerto das previsoes."""
+
+    def test_irf_formula(self):
+        horas = {**_dia("2026-01-10", range(20, 24)), **_dia("2026-01-11", range(0, 10))}  # 14 h, termina no d+1
+        horas.update({f"2026-01-12T{h:02d}:00": ([27.0, 70.0, 1.0, 0] if h < 12 else [20.0, 60.0, 0.0, 0])
+                      for h in range(24)})  # d+2: 12 h favoraveis so' pela chuva
+        horas.update(_dia("2026-01-13", range(0, 5)))  # d+3: curto demais
+        lista = eventos.detectar(MODELO, horas, "2026-01-10T12:00")
+        self.assertEqual([e["origem"] for e in lista], ["previsto", "previsto"])
+        dias, valor, faixa = irf.prever(MODELO, horas, lista, "2026-01-10", 0.5, {"2026-01-12": 40})
+        por_dia = {d["data_alvo"]: d for d in dias}
+        self.assertEqual([d["dias_a_frente"] for d in dias], [1, 2, 3, 4, 5])
+        self.assertEqual(por_dia["2026-01-11"]["irf"], 50.0)  # favorabilidade 1 (teto) x 0,5 x 1
+        self.assertEqual(por_dia["2026-01-12"]["horas_so_chuva"], 12)
+        self.assertEqual(por_dia["2026-01-12"]["confianca"], round(0.9 * 0.4, 3))
+        self.assertEqual(por_dia["2026-01-12"]["irf"], round(100 * 1 * 0.5 * 0.9 * 0.4, 1))
+        self.assertEqual(por_dia["2026-01-13"]["irf"], 0)
+        self.assertEqual(por_dia["2026-01-15"]["horas_clima"], 0)
+        self.assertEqual((valor, faixa), (50.0, "Alto"))
+        self.assertEqual(irf.prever(MODELO, horas, lista, "2026-01-10", None, {})[1], 0)  # sem pressao = 0
+        self.assertEqual(irf.prever(dict(MODELO, faixas_irf="[10, 60, 90]"), horas, lista, "2026-01-10", 0.5, {})[2],
+                         "Médio")
+
+    def test_acerto_por_faixa(self):
+        site = "Zzz Acerto"
+        try:
+            models.fito_gravar_previsao([
+                {"site_name": site, "doenca_en": "Target Spot", "data_rodada": "2026-01-01", "data_alvo": f"2026-01-0{d}",
+                 "dias_a_frente": d - 1, "irf": irf_, "irf_faixa": indices.faixa(irf_, [25, 50, 75])}
+                for d, irf_ in ((2, 80), (3, 80), (4, 10), (5, 10))])
+            models.fito_gravar_indices([
+                {"site_name": site, "doenca_en": "Target Spot", "data": f"2026-01-0{d}", "iih": 0, "severidade_dia": s}
+                for d, s in ((2, 1.0), (3, 0), (4, 0), (5, 1.2))])
+            acerto = models.fito_acerto_previsoes("2026-01-05", site, "Target Spot")
+            self.assertEqual(acerto, {"Muito alto": {"previsoes": 2, "com_evento": 1},
+                                      "Baixo": {"previsoes": 1, "com_evento": 0}})  # dia 5 ainda nao passou
+        finally:
+            conn = models.get_db()
+            conn.execute("DELETE FROM fito_previsao_diaria WHERE site_name = ?", (site,))
+            conn.execute("DELETE FROM fito_indice_diario WHERE site_name = ?", (site,))
+            conn.commit()
+            conn.close()
+
+
+class InteligenciaE4ProcessamentoTest(unittest.TestCase):
+    setUpClass = InteligenciaE1Test.setUpClass
+    tearDown = InteligenciaE1Test.tearDown
+    _logado = InteligenciaE1Test._logado
+    setUp = InteligenciaE3ProcessamentoTest.setUp
+
+    def test_rodada_grava_irf_e_previsao(self):
+        webapp._fito_rodada(tipo="manual", completo=True, disparado_por="teste")
+        hoje = self.hoje.isoformat()
+        previsao = models.fito_previsao(self.site, "Target Spot")
+        self.assertEqual([p["dias_a_frente"] for p in previsao], [1, 2, 3, 4, 5])
+        self.assertEqual({p["data_rodada"] for p in previsao}, {hoje})
+        self.assertEqual(previsao[0]["irf"], 50.0)  # 14 h (teto 1) x pressao 0,5 x confianca 1
+        self.assertEqual(previsao[1]["irf"], 45.0)
+        self.assertEqual(previsao[2]["horas_clima"], 0)
+        dia = models.fito_indices(self.site, "Target Spot", inicio=hoje)[0]
+        self.assertEqual((dia["irf"], dia["irf_faixa"]), (50.0, "Alto"))
+        c = self._logado(models.MASTER_PRINCIPAL)
+        html = c.get(f"/inteligencia?fazenda={self.site}").get_data(as_text=True)
+        self.assertIn("Risco futuro (IRF)", html)
+        self.assertIn("IRF 50 · Alto", html)
+        self.assertIn("Acerto das previsões", html)
+        novo = models.update_virtual_farm(self.site, nome="Zzz Teste Fito E4", lat=LAT, lon=LON, raio_km=30)
+        self.assertTrue(models.fito_previsao(novo, "Target Spot"))
+        models.delete_virtual_farm(novo)
+        self.assertEqual(models.fito_previsao(novo, "Target Spot"), [])

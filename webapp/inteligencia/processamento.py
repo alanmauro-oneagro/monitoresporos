@@ -1,4 +1,5 @@
-"""Processamento do motor: clima diario (E1), pressao de inoculo (E2), eventos e IIH (E3). Um por vez; grava o log em
+"""Processamento do motor: clima diario (E1), pressao de inoculo (E2), eventos e IIH (E3), IRF e
+previsao de 5 dias (E4). Um por vez; grava o log em
 `fito_processamento`."""
 import threading
 from datetime import date, timedelta
@@ -6,7 +7,7 @@ from datetime import date, timedelta
 import models
 import weather_forecast
 
-from . import clima_diario, eventos, indices, inoculo
+from . import clima_diario, eventos, indices, inoculo, irf
 
 DIAS_REPROCESSAR = 15  # rodada diaria refaz os ultimos 15 dias (+ previsao); ponto novo = todo o historico guardado
 
@@ -116,6 +117,17 @@ def _horas_da_fazenda(principal, reserva, pontos, cache):
     return juntas, agora, qualidade
 
 
+def _prob_da_fazenda(principal, reserva, cache):
+    """Probabilidade de chuva por dia: a do ponto principal; dias que faltam vem da reserva."""
+    resultado = {}
+    for chave in (reserva, principal):
+        if chave:
+            if chave not in cache:
+                cache[chave] = weather_forecast.prob_chuva_guardada(*_store(chave))
+            resultado.update(cache[chave])
+    return resultado
+
+
 def _rodar_eventos(ligacoes, pontos, completo, erros):
     """Eventos (observados + previstos) e IIH de cada fazenda com clima x modelo ativo. Serie inteira em memoria;
     grava tudo na 1a vez (ou `completo`), senao so' o que termina nos ultimos DIAS_REPROCESSAR dias."""
@@ -127,7 +139,7 @@ def _rodar_eventos(ligacoes, pontos, completo, erros):
         else:
             modelos.append(m)
     ja_tem = models.fito_resumo_indices()
-    cache, n_eventos, n_dias = {}, 0, 0
+    cache, prob_cache, n_eventos, n_dias, n_previsao = {}, {}, 0, 0, 0
     itens = list(ligacoes.items())
     for i, (site, (principal, reserva)) in enumerate(itens, 1):
         try:
@@ -149,10 +161,17 @@ def _rodar_eventos(ligacoes, pontos, completo, erros):
                 linhas = indices.calcular(
                     site, m, lista, {l["data"]: l for l in models.fito_inoculo(site, doenca)},
                     eventos.horas_favoraveis_por_dia(m, horas), qualidade, primeiro, hoje)
+                if linhas and linhas[-1]["data"] == hoje:
+                    previsao, valor, faixa = irf.prever(m, horas, lista, hoje, linhas[-1]["pressao_inoculo"],
+                                                        _prob_da_fazenda(principal, reserva, prob_cache))
+                    linhas[-1].update(irf=valor, irf_faixa=faixa)
+                    n_previsao += models.fito_gravar_previsao([
+                        {**d, "site_name": site, "doenca_en": doenca, "data_rodada": hoje, "modelo_id": m["id"],
+                         "pressao": linhas[-1]["pressao_inoculo"]} for d in previsao])
                 if not novo:
                     linhas = [l for l in linhas if l["data"] >= corte]
                 n_dias += models.fito_gravar_indices(linhas)
         except Exception as exc:
             erros.append(f"eventos {site}: {str(exc)[:200]}")
         _estado["pct"] = 75 + int(25 * i / max(1, len(itens)))
-    return {"eventos": n_eventos, "indice_dias": n_dias}
+    return {"eventos": n_eventos, "indice_dias": n_dias, "previsao_dias": n_previsao}

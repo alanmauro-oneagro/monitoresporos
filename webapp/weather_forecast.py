@@ -943,6 +943,20 @@ def hora_atual_guardada(tipo, chave):
     return _hora_atual_local({"utc_offset": -4 * 3600 if offset is None else offset})
 
 
+def prob_chuva_guardada(tipo, chave):
+    """{dia: probabilidade de chuva %} ja' guardada do ponto (sem rede): a da leitura principal e, nos dias sem
+    ela, a dos "extras" (MET Norway nao tem probabilidade). Estacao oficial nao tem = {}."""
+    with _lock:
+        registro = _carregar()[tipo].get(chave) or {}
+        daily = dict(registro.get("daily") or {})
+        extras = dict((registro.get("extras_dia") or {}).get("precipitation_probability_max") or {})
+    resultado = dict(extras)
+    for dia, valor in zip(daily.get("time") or [], daily.get("precipitation_probability_max") or []):
+        if valor is not None:
+            resultado[dia] = valor
+    return resultado
+
+
 def chave_ponto(lat, lon):
     return _chave(lat, lon)
 
