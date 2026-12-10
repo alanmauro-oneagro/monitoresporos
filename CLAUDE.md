@@ -1756,6 +1756,12 @@ reabre; refazer o mesmo dia e' seguro. Rodada (`processamento.rodar_alertas`, de
 dias. Tela: cartao `#alertas` no topo (filtros Abertos e vistos / Resolvidos / Todos; Visto/Resolver/Abrir por fetch,
 `inteligencia_alerta_marcar`), coluna Alertas na lista de fazendas e `#alertas-fazenda`. Cascatas de fazenda/doenca incluem
 `fito_alerta`. Teste `InteligenciaE6Test`.
+**Graficos 14 + 5 na Inteligência** (pedido do Alan, 10/12/2026: a caixa "Clima diário, pressão de inóculo, IIH e IRF
+por fazenda" era so' tabela): fazenda escolhida = bloco `#graficos-fito` no modelo da aba Gráficos -- seletor da doenca
+(`#trocar-doenca`), 4 quadros (IRF, IIH, pressao dos esporos com tendencia, eventos em 30 d; borda na cor da faixa) e 3
+graficos com 14 dias ate' hoje + 5 de previsao (fundo cinza, linha "Hoje"): Clima (temp. media, UR, chuva), Esporos/m3
+(faixas Atenção/Perigo) e Risco (IIH ate' hoje, IRF do dia na previsao, horas favoraveis; faixas 25/50/75). Dados em
+`app._fito_graficos_14_5`. As tabelas (clima, inoculo, eventos/IIH, IRF/acerto) ficaram recolhidas em "📋 ...".
 Proxima: E7 (relatorio semanal), so' com aprovacao.
 
 ## Notas / historico arquivado
