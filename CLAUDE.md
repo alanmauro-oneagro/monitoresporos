@@ -1711,6 +1711,19 @@ vale onde o cadastro esta' em branco); salvar outro campo na tela nao copia; aju
 versao" materializa a versao antiga. **Previsoes > 30 dias** (`FITO_PREVISAO_DIAS_DETALHE`) viram resumo em
 `fito_acerto_resumo` (sem PK; somado no `fito_acerto_previsoes`) e o detalhe sai a cada rodada (`fito_limpar_previsoes`);
 cascatas de fazenda/doenca incluem a tabela nova.
+**Clima historico + registro de campo + analises** (pedido do Alan, 10/12/2026): `inteligencia/clima_historico.py` busca
+na base de arquivo da Open-Meteo (`weather_forecast.buscar_arquivo`, `ARCHIVE_URL`; peso por start/end_date; para em
+`LIMITE_ARQUIVO` 5000 do dia) as horas de cada ponto Open-Meteo de `INICIO_HISTORICO` ate' o 1o dia do arquivo de
+clima (e hoje - 6), lotes de 31 dias, em `fito_clima_horario` (ponto x dia, horas em JSON, so' o que o arquivo nao tem);
+`processamento._horas` junta (arquivo de clima por cima); chegou dia novo = rodada `completo`. Roda na rodada diaria
+(`_fito_rodada(historico=True)`) e no botao "🌦️ Buscar clima histórico agora" (`inteligencia_processar?historico=1`);
+"Processar agora" nao busca. **Registro de campo** (Manejos, cada fazenda, secao "Registro de campo", `data-autocriar`):
+`registro_campo_criar`/`registro_campo_excluir` (so' fazendas liberadas -- `_pode_editar_fazenda`; data ate' hoje;
+doencas do Brasil), tabela `fito_registro_campo`, `/fazendas?campo=<site>` volta com a secao aberta. **Analises**
+(`inteligencia/analise.py`, detalhe da doenca na Inteligência, `#analise`): sem campo = esporos subiram (media 3 d +50% e
++1) / Perigo nos 7 dias seguintes por faixa do IIH e dia com/sem evento; com campo = registro x maior IIH dos 14 dias
+antes. **Base para análise** `/inteligencia/base.csv[?doenca=]` (Master, ";" e virgula decimal, `models.fito_base_analise`;
+clima do principal ou da reserva). Cascatas de fazenda/doenca incluem `fito_registro_campo`. Teste `InteligenciaDadosAnaliseTest`.
 Proxima: E5 (aplicacoes + protecao; depende da decisao de E0), so' com aprovacao.
 
 ## Notas / historico arquivado

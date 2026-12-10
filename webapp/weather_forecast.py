@@ -8,7 +8,7 @@ import time
 import urllib.request
 import urllib.parse
 import estacoes_dados
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
@@ -26,6 +26,10 @@ ultimo_erro = {"erro": None, "quando": None}
 COTA_DIARIA = 10000
 LIMITE_GRADES = 7000
 LIMITE_TOTAL = 9500
+# Clima historico da Inteligencia (base de arquivo, 10/12/2026): para quando o dia chega aqui, deixando o resto da
+# cota pros relatorios e mapas.
+LIMITE_ARQUIVO = 5000
+ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 
 def _uso():
     """Contagem do dia (guardada no arquivo, sobrevive a reinicio do site)."""
@@ -47,7 +51,10 @@ def _peso_chamada(url):
     q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
     locais = len((q.get("latitude") or [""])[0].split(","))
     variaveis = sum(len(v[0].split(",")) for k, v in q.items() if k in ("hourly", "daily", "current"))
-    dias = int((q.get("forecast_days") or ["7"])[0]) + int((q.get("past_days") or ["0"])[0])
+    if q.get("start_date") and q.get("end_date"):
+        dias = (date.fromisoformat(q["end_date"][0]) - date.fromisoformat(q["start_date"][0])).days + 1
+    else:
+        dias = int((q.get("forecast_days") or ["7"])[0]) + int((q.get("past_days") or ["0"])[0])
     modelos = len((q.get("models") or [""])[0].split(",")) if q.get("models") else 1
     return locais * max(1.0, variaveis / 10) * max(1.0, dias / 14) * modelos
 
@@ -58,10 +65,12 @@ def uso_hoje():
 
 
 def _abrir_json(url, timeout):
-    if url.startswith(OPEN_METEO_URL):
+    if url.startswith((OPEN_METEO_URL, ARCHIVE_URL)):
         peso = _peso_chamada(url)
         with _lock:
             uso = _uso()
+            if url.startswith(ARCHIVE_URL) and uso["chamadas"] + peso > LIMITE_ARQUIVO:
+                raise CotaEsgotada(f"limite diario do clima historico ({LIMITE_ARQUIVO} consultas da Open-Meteo)")
             if uso["chamadas"] + peso > LIMITE_TOTAL:
                 raise CotaEsgotada(f"limite diario do site ({LIMITE_TOTAL} de {COTA_DIARIA} consultas da Open-Meteo)")
             uso["chamadas"] += peso
@@ -955,6 +964,19 @@ def prob_chuva_guardada(tipo, chave):
         if valor is not None:
             resultado[dia] = valor
     return resultado
+
+
+def buscar_arquivo(lat, lon, inicio, fim):
+    """Clima horario de dias passados na base de arquivo da Open-Meteo (reanalise; os ultimos ~5 dias ainda nao
+    estao la'). Devolve {"AAAA-MM-DDTHH:MM": [temp, ur, chuva, vento]} na hora local da coordenada. Levanta
+    CotaEsgotada quando o dia passou de LIMITE_ARQUIVO."""
+    params = {"latitude": lat, "longitude": lon, "start_date": inicio, "end_date": fim,
+              "hourly": _HOURLY_CAMPOS, "timezone": "auto"}
+    data = _abrir_json(f"{ARCHIVE_URL}?{urllib.parse.urlencode(params)}", timeout=60)
+    hourly = data.get("hourly", {})
+    colunas = [hourly.get(c) or [] for c in ("temperature_2m", "relative_humidity_2m", "precipitation",
+                                             "wind_direction_10m")]
+    return {t: [col[i] if i < len(col) else None for col in colunas] for i, t in enumerate(hourly.get("time", []))}
 
 
 def chave_ponto(lat, lon):

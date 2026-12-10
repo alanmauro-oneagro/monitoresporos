@@ -19,8 +19,19 @@ def estado():
     return dict(_estado)
 
 
+def _horas(chave, store_tipo, store_chave):
+    """Horas do arquivo de clima + as de antes dele buscadas na base de arquivo (`fito_clima_horario`, so' pontos
+    Open-Meteo). O arquivo de clima vale por cima."""
+    horas, hoje, fonte = weather_forecast.horas_guardadas(store_tipo, store_chave)
+    if store_tipo == "pontos":
+        antigas = models.fito_clima_horario(chave)
+        if antigas:
+            horas = {**antigas, **horas}
+    return horas, hoje, fonte
+
+
 def rodar(resolver, tipo="diario", completo=False, disparado_por=None, extra=None, fontes_inoculo=None,
-          doencas=None):
+          doencas=None, historico=None):
     """`resolver()` -> (ligacoes {site: (principal, reserva)}, pontos {chave: {chave, tipo, lat, lon, descricao,
     store_tipo, store_chave, origem}}). `fontes_inoculo()` -> {doencas, fazendas {site: None (real) ou vizinhas
     [(site, km)] (estimada)}, lookup, hoje}. `doencas` = as que o motor acompanha (as do Brasil em Doenças e
@@ -33,11 +44,19 @@ def rodar(resolver, tipo="diario", completo=False, disparado_por=None, extra=Non
         proc = models.fito_iniciar_processamento(tipo, disparado_por)
         ligacoes, pontos = resolver()
         models.fito_gravar_pontos(list(pontos.values()), ligacoes)
-        ja_tem = models.fito_resumo_clima()
         erros, sem_dados, dias = [], [], 0
+        extra = dict(extra or {})
+        if historico:
+            # Clima de antes do arquivo de clima (base de arquivo): o que chegou de novo muda o historico inteiro.
+            achado, erros_hist = historico(pontos, lambda f: _estado.update(pct=int(20 * f)))
+            extra.update(achado)
+            erros += erros_hist
+            if achado.get("clima_historico_dias"):
+                completo = True
+        ja_tem = models.fito_resumo_clima()
         for i, (chave, ponto) in enumerate(pontos.items(), 1):
             try:
-                horas, hoje, fonte = weather_forecast.horas_guardadas(ponto["store_tipo"], ponto["store_chave"])
+                horas, hoje, fonte = _horas(chave, ponto["store_tipo"], ponto["store_chave"])
                 if not horas:
                     sem_dados.append(chave)
                     continue
@@ -50,9 +69,9 @@ def rodar(resolver, tipo="diario", completo=False, disparado_por=None, extra=Non
                 dias += models.fito_gravar_clima_diario(linhas)
             except Exception as exc:  # um ponto com problema nao derruba os outros
                 erros.append(f"{chave}: {str(exc)[:200]}")
-            _estado["pct"] = int(50 * i / len(pontos))
+            _estado["pct"] = (20 if historico else 0) + int((30 if historico else 50) * i / len(pontos))
         resumo = {"fazendas": len(ligacoes), "pontos": len(pontos), "dias_gravados": dias, "sem_dados": sem_dados,
-                  "completo": completo, **(extra or {})}
+                  "completo": completo, **extra}
         if fontes_inoculo:
             resumo.update(_rodar_inoculo(fontes_inoculo(), completo, erros))
         resumo.update(_rodar_eventos(ligacoes, pontos, completo, erros, doencas))
@@ -101,7 +120,7 @@ def _horas_da_fazenda(principal, reserva, pontos, cache):
     def ler(chave):
         if chave not in cache:
             tipo, store_chave = _store(chave)
-            horas, _hoje, _fonte = weather_forecast.horas_guardadas(tipo, store_chave)
+            horas, _hoje, _fonte = _horas(chave, tipo, store_chave)
             cache[chave] = (horas, weather_forecast.hora_atual_guardada(tipo, store_chave))
         return cache[chave]
     horas_p, agora = ler(principal)

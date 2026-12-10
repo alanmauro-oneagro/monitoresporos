@@ -27,7 +27,7 @@ import unicodedata
 import zipfile
 from pathlib import Path
 
-from flask import Flask, render_template, request, redirect, url_for, flash, abort, send_file, send_from_directory, jsonify, session, g, get_template_attribute, has_app_context, has_request_context, Response
+from flask import Flask, render_template, request, redirect, url_for, flash, abort, send_file, send_from_directory, jsonify, session, g, get_template_attribute, has_app_context, has_request_context, Response, stream_with_context
 from flask_compress import Compress
 from flask_login import (
     LoginManager, UserMixin, login_user, logout_user, login_required,
@@ -53,7 +53,7 @@ import whatsapp
 import whatsapp_cloud_api
 import whatsapp_umbler
 import weather_forecast
-from inteligencia import clima_diario as fito_clima, eventos as fito_eventos, inoculo as fito_inoculo, modelos as fito_modelos, processamento as fito_proc
+from inteligencia import analise as fito_analise, clima_diario as fito_clima, clima_historico as fito_hist, eventos as fito_eventos, inoculo as fito_inoculo, modelos as fito_modelos, processamento as fito_proc
 import inmet_stations
 import virtual_farms
 import cotacao
@@ -2530,7 +2530,9 @@ def _fito_buscar_bioscout():
     return _fetch_state.get("last_error")
 
 
-def _fito_rodada(tipo="diario", completo=False, disparado_por=None, buscar_bioscout=False):
+def _fito_rodada(tipo="diario", completo=False, disparado_por=None, buscar_bioscout=False, historico=False):
+    """`historico` = antes, busca o clima que falta desde INICIO_HISTORICO na base de arquivo da Open-Meteo
+    (rodada diaria e o botao "Buscar clima histórico")."""
     with app.app_context():
         extra = {}
         if buscar_bioscout:
@@ -2538,7 +2540,9 @@ def _fito_rodada(tipo="diario", completo=False, disparado_por=None, buscar_biosc
             extra["bioscout"] = erro or "ok"
         doencas = _fito_sincronizar_modelos()
         proc = fito_proc.rodar(_fito_resolver, tipo=tipo, completo=completo, disparado_por=disparado_por,
-                               extra=extra, fontes_inoculo=lambda: _fito_fontes_inoculo(doencas), doencas=doencas)
+                               extra=extra, fontes_inoculo=lambda: _fito_fontes_inoculo(doencas), doencas=doencas,
+                               historico=(lambda pontos, progresso: fito_hist.buscar(
+                                   pontos, _hoje_cuiaba().isoformat(), progresso)) if historico else None)
         if proc:
             models.fito_limpar_previsoes(
                 (_hoje_cuiaba() - timedelta(days=models.FITO_PREVISAO_DIAS_DETALHE)).isoformat())
@@ -2565,7 +2569,7 @@ def _fito_agendado():
 
     def rodar():
         try:
-            _fito_rodada(disparado_por="agendador", buscar_bioscout=True)
+            _fito_rodada(disparado_por="agendador", buscar_bioscout=True, historico=True)
         except Exception as exc:
             print(f"[inteligencia] processamento diario falhou: {exc}")
     threading.Thread(target=rodar, daemon=True).start()
@@ -4127,6 +4131,18 @@ def inteligencia():
                             "perigo": next((d["limiar_perigo"] for d in reversed(gravado) if d["limiar_perigo"]), None),
                             "atencao": next((d["limiar_atencao"] for d in reversed(gravado) if d["limiar_atencao"]), None)},
             })
+    analise = campo = None
+    if doenca_escolhida:
+        # Analise sem registro de campo (esporos depois do risco) e com o campo, da doenca em todas as fazendas.
+        indices_todos = models.fito_indices_todos(doenca_escolhida["doenca_en"])
+        analise = fito_analise.validacao_por_esporos(indices_todos,
+                                                      models.fito_inoculo_todos(doenca_escolhida["doenca_en"]))
+        registros = models.fito_registros_campo(doenca_en=doenca_escolhida["doenca_en"])
+        if registros:
+            campo = fito_analise.validacao_campo(registros, indices_todos)
+            for l in campo["linhas"]:
+                l["nome_fazenda"] = _nome_exibicao(l["site_name"])
+    historico = _fito_situacao_historico(pontos)
     infeccao = (_fito_tela_eventos(escolhida, [doenca_escolhida], pontos)
                 if escolhida and escolhida["ponto"] and doenca_escolhida else [])
     completos = sum(1 for m in ativos if not m["falta"])
@@ -4136,7 +4152,8 @@ def inteligencia():
         culturas=models.get_culturas_ativas(), processamentos=models.fito_processamentos(10), fazendas=fazendas,
         escolhida=escolhida, painel=painel, doenca_escolhida=doenca_escolhida, dias=dias, inoculo=inoculo,
         infeccao=infeccao, hoje=_hoje_cuiaba().isoformat(), hora_fito=HORA_FITO,
-        ultimo_dia=models.get_setting("fito_ultimo_dia"),
+        ultimo_dia=models.get_setting("fito_ultimo_dia"), analise=analise, campo=campo, historico=historico,
+        inicio_historico=fito_inoculo.INICIO_HISTORICO, limite_arquivo=weather_forecast.LIMITE_ARQUIVO,
     )
 
 
@@ -4161,6 +4178,62 @@ def inteligencia_modelo_salvar(modelo_id):
         _fito_sincronizar_modelos()
         return _save_response("Modelo voltou a seguir Doenças e Culturas.", "inteligencia", extra={"reload": True})
     return _save_response("Modelo salvo.", "inteligencia")
+
+
+def _fito_situacao_historico(pontos):
+    """Clima historico (base de arquivo) dos pontos Open-Meteo: quantos dias faltam e quantos ja' foram buscados."""
+    om = {c: dict(p, store_chave=c.split(":", 1)[1]) for c, p in pontos.items() if p.get("tipo") == "open_meteo"}
+    falta = fito_hist.faltando(om, _hoje_cuiaba().isoformat())
+    guardados = models.fito_dias_clima_horario()
+    return {"pontos": len(om), "faltam": sum(len(d) for d in falta.values()),
+            "pontos_faltando": sum(1 for d in falta.values() if d),
+            "guardados": sum(len(guardados.get(c, ())) for c in om)}
+
+
+_FITO_BASE_COLUNAS = (
+    ("Fazenda", "fazenda"), ("Doença", "doenca"), ("Data", "data"), ("Clima (origem)", "clima_origem"),
+    ("Temp. média (°C)", "temp_media"), ("Temp. mín. (°C)", "temp_min"), ("Temp. máx. (°C)", "temp_max"),
+    ("UR média (%)", "ur_media"), ("Horas UR ≥ 90%", "horas_ur90"), ("Chuva (mm)", "chuva_mm"),
+    ("Esporos/m³", "concentracao"), ("Esporos média 7 d", "media_7d"), ("Status BioScout", "status_bioscout"),
+    ("Esporos (origem)", "esporos_origem"), ("Pressão de inóculo", "pressao_inoculo"),
+    ("Horas favoráveis", "horas_favoraveis"), ("Severidade do dia", "severidade_dia"), ("IIH", "iih"),
+    ("IIH faixa", "iih_faixa"), ("IRF", "irf"), ("IRF faixa", "irf_faixa"), ("Campo: apareceu", "campo_presente"),
+    ("Campo: severidade %", "campo_severidade"),
+)
+
+
+@app.route("/inteligencia/base.csv")
+@login_required
+@master_required
+def inteligencia_base_csv():
+    """Base para analise (pedido do Alan, 10/12/2026): uma linha por fazenda x doenca x dia com clima, esporos,
+    indices do motor e o registro de campo do dia. CSV com ";" e virgula decimal (abre direto no Excel)."""
+    doenca = request.args.get("doenca") or None
+    traducoes = models.get_all_disease_translations()
+    nomes = {}
+
+    def numero(v):
+        return "" if v is None else (f"{v:.2f}".rstrip("0").rstrip(".") if isinstance(v, float) else str(v)).replace(".", ",")
+
+    def linhas():
+        yield "\ufeff" + ";".join(c[0] for c in _FITO_BASE_COLUNAS) + "\r\n"
+        for r in models.fito_base_analise(doenca):
+            if r["site_name"] not in nomes:
+                nomes[r["site_name"]] = _nome_exibicao(r["site_name"])
+            r["fazenda"] = nomes[r["site_name"]]
+            r["doenca"] = (traducoes.get(r["doenca_en"]) or {}).get("nome_pt") or r["doenca_en"]
+            r["data"] = f"{r['data'][8:10]}/{r['data'][5:7]}/{r['data'][0:4]}"
+            if r["campo_presente"] is not None:
+                r["campo_presente"] = "sim" if r["campo_presente"] else "não"
+            celulas = []
+            for _rotulo, k in _FITO_BASE_COLUNAS:
+                v = r.get(k)
+                texto = numero(v) if isinstance(v, (int, float)) else (v or "")
+                celulas.append(texto.replace(";", ",").replace("\n", " "))
+            yield ";".join(celulas) + "\r\n"
+    nome = (traducoes.get(doenca) or {}).get("nome_pt") if doenca else None
+    return Response(stream_with_context(linhas()), mimetype="text/csv; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="{_nome_arquivo("BaseInteligencia", "csv", nome)}"'})
 
 
 @app.route("/inteligencia/buscar-faltantes", methods=["POST"])
@@ -4217,11 +4290,12 @@ def inteligencia_processar():
     if fito_proc.estado()["rodando"]:
         return jsonify(ok=True)
     completo = request.args.get("completo") == "1"
+    historico = request.args.get("historico") == "1"
     quem = current_user.username
 
     def rodar():
         try:
-            _fito_rodada(tipo="manual", completo=completo, disparado_por=quem)
+            _fito_rodada(tipo="manual", completo=completo, disparado_por=quem, historico=historico)
         except Exception as exc:
             print(f"[inteligencia] processamento manual falhou: {exc}")
     threading.Thread(target=rodar, daemon=True).start()
@@ -5172,6 +5246,7 @@ def fazendas():
     # pra configurar tudo que ele precisa (estacao de referencia, agenda
     # de WhatsApp). Pedido explicito do usuario.
     virtual_clima_names = {vf["site_name"] for vf in models.get_all_virtual_farms() if vf.get("tipo") == "clima"}
+    registros_campo, doencas_campo = _registros_campo_por_site()
     # Catalogo de produtos/variedades pra autocompletar (Produtos,
     # Aplicacoes, Plantio -- cresce sozinho a cada save, ver
     # models._catalogar_produto/_catalogar_variedade) -- buscado uma
@@ -5266,6 +5341,7 @@ def fazendas():
         estacoes_proximas = estacoes_proximas_por_site.get(site, [])
         escolha = overrides.get(site)
         sites_data.append({
+            "registros_campo": registros_campo.get(site, []),
             "site": site, "nome_exibicao": _nome_exibicao(site), "safras": safras_data,
             "anotacoes": _anotacoes_da_fazenda(
                 site, {s["cultura"] for s in safras_data}, translations, doenca_culturas, notes, notas_padrao,
@@ -5280,11 +5356,79 @@ def fazendas():
         })
 
     return render_template(
-        "fazendas.html", sites_data=sites_data, no_access=False,
+        "fazendas.html", sites_data=sites_data, no_access=False, doencas_campo=doencas_campo,
+        abrir_campo=request.args.get("campo"),
         culturas_ativas=models.get_culturas_ativas(),
         countries=countries.COUNTRIES,
         catalogo_produtos=catalogo_produtos, catalogo_variedades=catalogo_variedades,
     )
+
+
+def _registros_campo_por_site():
+    """Registros de campo ({site: [registro + nome da doenca]}) e as doencas que podem ser registradas (as do Brasil
+    em Doenças e Culturas, [(en, nome)])."""
+    traducoes = models.get_all_disease_translations()
+    nomes = {en: (traducoes.get(en) or {}).get("nome_pt") or en for en in _fito_doencas_brasil()}
+    por_site = {}
+    for r in models.fito_registros_campo():
+        r["nome_doenca"] = nomes.get(r["doenca_en"]) or (traducoes.get(r["doenca_en"]) or {}).get("nome_pt") or r["doenca_en"]
+        por_site.setdefault(r["site_name"], []).append(r)
+    return por_site, sorted(nomes.items(), key=lambda x: _chave_alfabetica(x[1]))
+
+
+def _pode_editar_fazenda(site_name):
+    return current_user.is_admin or site_name in set(models.get_user_permitted_site_names(int(current_user.id)))
+
+
+@app.route("/fazendas/registro-campo", methods=["POST"])
+@login_required
+def registro_campo_criar():
+    """Registro de campo (pedido do Alan, 10/12/2026): o que foi visto na lavoura -- data, doenca, se apareceu,
+    severidade, talhao, estadio. Base pra validar o motor da Inteligência."""
+    f = request.form
+    site = f.get("site_name") or ""
+    if not _pode_editar_fazenda(site):
+        abort(403)
+    _por_site, doencas = _registros_campo_por_site()
+    doenca = f.get("doenca_en")
+    data = models.parse_data_flexivel(f.get("data") or "")
+    erro = None
+    if doenca not in dict(doencas):
+        erro = "Escolha a doença."
+    elif not data or data > _hoje_cuiaba().isoformat():
+        erro = "Data inválida (não pode ser depois de hoje)."
+    elif f.get("presente") not in ("0", "1"):
+        erro = "Diga se a doença apareceu."
+    severidade = None
+    if not erro and (f.get("severidade") or "").strip():
+        try:
+            severidade = float(f.get("severidade").replace(",", "."))
+            if not 0 <= severidade <= 100:
+                raise ValueError
+        except ValueError:
+            erro = "Severidade: use um número de 0 a 100 (%)."
+    if erro:
+        flash(erro, "warning")
+    else:
+        models.fito_criar_registro_campo(
+            site, doenca, data, f.get("presente") == "1", talhao=(f.get("talhao") or "").strip()[:60],
+            severidade=severidade, estadio=(f.get("estadio") or "").strip()[:30],
+            observacao=(f.get("observacao") or "").strip()[:300], por=current_user.username)
+        flash("Registro de campo gravado.", "success")
+    return redirect(url_for("fazendas", campo=site))
+
+
+@app.route("/fazendas/registro-campo/<int:registro_id>/excluir", methods=["POST"])
+@login_required
+def registro_campo_excluir(registro_id):
+    r = models.fito_registro_campo(registro_id)
+    if not r:
+        abort(404)
+    if not _pode_editar_fazenda(r["site_name"]):
+        abort(403)
+    models.fito_excluir_registro_campo(registro_id)
+    flash("Registro de campo excluído.", "success")
+    return redirect(url_for("fazendas", campo=r["site_name"]))
 
 
 def _get_ndvi_preview(site_name):

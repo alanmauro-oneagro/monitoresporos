@@ -146,6 +146,15 @@
             </div>
         </div>
         <p class="small text-muted mb-2">Todo dia a partir das {{ hora_fito }}:00 (Cuiabá): busca os esporos no BioScout, monta o clima diário de cada fazenda com as horas já guardadas (nenhuma consulta nova à Open-Meteo) calcula a pressão de inóculo de cada doença com modelo ativo e, com as horas de clima, os eventos favoráveis à infecção, o IIH e o IRF dos próximos 5 dias. Depois de mudar um modelo, use "Refazer todo o histórico".{% if ultimo_dia %} Última rodada automática: {{ ultimo_dia[8:10] }}/{{ ultimo_dia[5:7] }}.{% endif %}</p>
+        <div class="d-flex flex-wrap align-items-center gap-2 small mb-2" id="clima-historico">
+            <span>🌦️ <strong>Clima histórico desde {{ inicio_historico[8:10] }}/{{ inicio_historico[5:7] }}/{{ inicio_historico[0:4] }}</strong>:
+            {% if not historico.pontos %}nenhum ponto de clima ainda.
+            {% elif historico.faltam %}faltam {{ historico.faltam }} dia(s) em {{ historico.pontos_faltando }} de {{ historico.pontos }} ponto(s) — a rodada diária busca aos poucos na base de arquivo da Open-Meteo (até {{ limite_arquivo }} consultas por dia).
+            {% else %}completo nos {{ historico.pontos }} ponto(s).{% endif %}
+            {% if historico.guardados %}<span class="text-muted">({{ historico.guardados }} dia(s) buscados.)</span>{% endif %}</span>
+            {% if historico.faltam %}{{ botao_atualizar("fito", url_for('inteligencia_processar', historico=1), "🌦️ Buscar clima histórico agora", "btn btn-sm btn-outline-primary") }}{% endif %}
+            <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('inteligencia_base_csv') }}">⬇ Base para análise (CSV)</a>
+        </div>
         {% if processamentos %}
         <div class="table-responsive">
             <table class="table table-sm align-middle mb-0 fito-tabela">
@@ -166,7 +175,7 @@
                     <td>{{ p.resumo.dias_gravados if p.resumo else '-' }}</td>
                     <td>{% if p.resumo and p.resumo.inoculo_dias is defined %}{{ p.resumo.inoculo_dias }} dia(s) · {{ p.resumo.inoculo_series }} série(s){% else %}-{% endif %}</td>
                     <td>{% if p.resumo and p.resumo.indice_dias is defined %}{{ p.resumo.eventos }} evento(s) · {{ p.resumo.indice_dias }} dia(s){% if p.resumo.previsao_dias is defined %} · {{ p.resumo.previsao_dias }} previsão(ões){% endif %}{% if p.resumo.modelos is defined %}<div class="small text-muted">{{ p.resumo.modelos }} doença(s){% if p.resumo.modelos_incompletos %} · <span title="{{ p.resumo.modelos_incompletos | join('\n') }}">{{ p.resumo.modelos_incompletos | length }} com dado faltando</span>{% endif %}</div>{% endif %}{% else %}-{% endif %}</td>
-                    <td>{{ (p.resumo.bioscout if p.resumo and p.resumo.bioscout else '-') | truncate(40) }}</td>
+                    <td>{{ (p.resumo.bioscout if p.resumo and p.resumo.bioscout else '-') | truncate(40) }}{% if p.resumo and p.resumo.clima_historico_dias is defined %}<div class="small text-muted">clima histórico: +{{ p.resumo.clima_historico_dias }} dia(s){% if p.resumo.clima_historico_faltam %}, faltam {{ p.resumo.clima_historico_faltam }}{% endif %}{% if p.resumo.clima_historico_cota %} (limite do dia){% endif %}</div>{% endif %}</td>
                     <td>{{ p.disparado_por or '-' }}</td>
                 </tr>
                 {% if p.erros %}<tr><td colspan="10" class="small text-danger">{{ p.erros | join(' · ') | truncate(300) }}</td></tr>{% endif %}
@@ -269,6 +278,65 @@
 
         {% if escolhida and doenca_escolhida %}
         <h5 class="mt-4 mb-0 pt-2 border-top" id="detalhe-doenca">{{ doenca_escolhida.nome_pt }}{% if doenca_escolhida.nome_cientifico %} <span class="small text-muted fst-italic">({{ doenca_escolhida.nome_cientifico }})</span>{% endif %}</h5>
+        {% endif %}
+        {% if analise %}
+        <div id="analise" class="mt-3">
+            <h6 class="mb-1">📊 Análise pelos esporos — {{ doenca_escolhida.nome_pt }} em todas as fazendas</h6>
+            <p class="small text-muted mb-2">Sem registro de campo, o que se observa é o esporo do BioScout: em cada dia com leitura, conferimos se nos {{ 7 }} dias seguintes a média de esporos de 3 dias subiu pelo menos 50% (e 1 esporo/m³) e se apareceu Perigo. Se o motor estiver certo, os dias de IIH alto e os dias com evento favorável têm mais subidas que a média de todos os dias. Faixa do IIH já inclui a pressão de inóculo; "evento favorável" é só clima.</p>
+            {% if analise.todos.dias %}
+            <div class="table-responsive">
+            <table class="table table-sm align-middle mb-1 fito-tabela">
+                <thead><tr><th>Dias</th><th>Quantos</th><th>Esporos subiram depois</th><th>Perigo depois</th></tr></thead>
+                <tbody>
+                {% for l in analise.faixas + analise.eventos + [analise.todos] %}
+                {% if l.dias or l.nome == analise.todos.nome %}
+                <tr class="{{ 'fw-semibold' if l.nome == analise.todos.nome }}">
+                    <td>{% if l.nome in ['Baixo', 'Médio', 'Alto', 'Muito alto'] %}IIH {{ l.nome }}{% else %}{{ l.nome }}{% endif %}</td>
+                    <td>{{ l.dias }}</td>
+                    <td>{{ l.subiu_pct ~ '%' if l.subiu_pct is not none else '-' }}</td>
+                    <td>{{ l.perigo_pct ~ '%' if l.perigo_pct is not none else '-' }}</td>
+                </tr>
+                {% endif %}
+                {% endfor %}
+                </tbody>
+            </table>
+            </div>
+            <div class="small text-muted mb-2">{{ analise.pares }} fazenda(s) com leitura de esporos. <a href="{{ url_for('inteligencia_base_csv', doenca=doenca_escolhida.doenca_en) }}">⬇ Base desta doença (CSV)</a></div>
+            {% else %}
+            <div class="small text-muted mb-2">Ainda sem dias com leitura de esporos e os 7 dias seguintes para comparar (doença não monitorada pelo BioScout ou motor ainda sem histórico).</div>
+            {% endif %}
+
+            <h6 class="mt-3 mb-1">✅ Comparação com o campo</h6>
+            {% if campo %}
+            <p class="small text-muted mb-2">Cada registro de campo (aba Manejos) comparado com o maior IIH da fazenda nos 14 dias antes: alerta = IIH Médio ou mais. Acerto em {{ campo.avaliados }} registro(s) com índice: <strong>{{ campo.acerto_pct ~ '%' if campo.acerto_pct is not none else '-' }}</strong>.</p>
+            <div class="d-flex flex-wrap gap-2 small mb-2">
+                <span class="badge bg-success">Apareceu e havia alerta: {{ campo.tabela.acerto_presente }}</span>
+                <span class="badge bg-danger">Apareceu sem alerta: {{ campo.tabela.perdeu }}</span>
+                <span class="badge bg-warning text-dark">Alerta e não apareceu: {{ campo.tabela.alarme }}</span>
+                <span class="badge bg-success">Não apareceu e sem alerta: {{ campo.tabela.acerto_ausente }}</span>
+                {% if campo.tabela.sem_indice %}<span class="badge bg-secondary">Sem índice: {{ campo.tabela.sem_indice }}</span>{% endif %}
+            </div>
+            <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0 fito-tabela">
+                <thead><tr><th>Data</th><th>Fazenda</th><th>Apareceu</th><th>Severidade</th><th>Maior IIH (14 d)</th><th>Resultado</th></tr></thead>
+                <tbody>
+                {% for l in campo.linhas[:30] %}
+                <tr>
+                    <td>{{ l.data[8:10] }}/{{ l.data[5:7] }}/{{ l.data[0:4] }}</td>
+                    <td>{{ l.nome_fazenda }}</td>
+                    <td>{{ 'Sim' if l.presente else 'Não' }}</td>
+                    <td>{{ ('%g' % l.severidade) ~ '%' if l.severidade is not none else '-' }}</td>
+                    <td>{{ ('%.0f' % l.iih_max) ~ ' · ' ~ l.faixa_max if l.iih_max is not none else '-' }}</td>
+                    <td>{{ {'acerto_presente': '✔ acerto', 'acerto_ausente': '✔ acerto', 'perdeu': '✖ sem alerta', 'alarme': '⚠ alerta a mais', 'sem_indice': '-'}[l.resultado] }}</td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+            </div>
+            {% else %}
+            <div class="small text-muted">Nenhum registro de campo desta doença ainda. Registre em Manejos → cada fazenda → "Registro de campo" (inclusive quando a doença não apareceu).</div>
+            {% endif %}
+        </div>
         {% endif %}
         {% if escolhida and doenca_escolhida %}
         <div id="inoculo">
