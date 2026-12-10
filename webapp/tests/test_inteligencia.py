@@ -37,6 +37,8 @@ class InteligenciaE1Test(unittest.TestCase):
     def setUpClass(cls):
         webapp.app.config["TESTING"] = True
         models.init_db()
+        # A rodada automatica do agendador (thread do site) nao pode pegar a trava no meio dos testes.
+        models.set_setting("fito_ultimo_dia", webapp._agora_cuiaba_dt().strftime("%Y-%m-%d"))
         if not models.get_user_by_username(models.MASTER_PRINCIPAL):
             models.create_user(models.MASTER_PRINCIPAL, "x", is_master=True)
         if not models.get_user_by_username("Zzz Admin Fito"):
@@ -237,6 +239,8 @@ class InteligenciaE2Test(unittest.TestCase):
     def setUpClass(cls):
         webapp.app.config["TESTING"] = True
         models.init_db()
+        # A rodada automatica do agendador (thread do site) nao pode pegar a trava no meio dos testes.
+        models.set_setting("fito_ultimo_dia", webapp._agora_cuiaba_dt().strftime("%Y-%m-%d"))
         if not models.get_user_by_username(models.MASTER_PRINCIPAL):
             models.create_user(models.MASTER_PRINCIPAL, "x", is_master=True)
         cls.lookup = data_reader.build_disease_concentration_lookup(data_reader._todas_leituras())
@@ -349,9 +353,11 @@ class InteligenciaE2Test(unittest.TestCase):
             self.assertGreater(proc["resumo"]["inoculo_dias"], 15)
             # Rodada normal: so' os ultimos 15 dias.
             webapp._fito_rodada(tipo="manual", disparado_por="teste")
-            self.assertEqual(models.fito_processamentos(1)[0]["resumo"]["inoculo_dias"], 2 * 16)
+            resumo = models.fito_processamentos(1)[0]["resumo"]
+            self.assertGreaterEqual(resumo["inoculo_series"], 2)  # todas as doencas do Brasil com leitura
+            self.assertEqual(resumo["inoculo_dias"], 16 * resumo["inoculo_series"])
             c = InteligenciaE1Test._logado(self, models.MASTER_PRINCIPAL)
-            html = c.get(f"/inteligencia?fazenda={site}").get_data(as_text=True)
+            html = c.get(f"/inteligencia?fazenda={site}&doenca={self.DOENCA}").get_data(as_text=True)
             self.assertIn("pressão de inóculo", html)
             self.assertIn("grafico-inoculo-1", html)
             self.assertNotIn('title="As leituras mudaram', html)
@@ -485,16 +491,17 @@ class InteligenciaE3ProcessamentoTest(unittest.TestCase):
         models.delete_virtual_farm(novo)
         self.assertEqual(models.fito_indices(novo, "Target Spot"), [])
 
-    def test_modelo_incompleto_vira_erro(self):
+    def test_modelo_incompleto_fica_de_fora(self):
         m = models.fito_modelos("Target Spot", so_ativos=True)[0]
-        models.fito_atualizar_modelo(m["id"], {"molhamento_min_h": None}, por="teste")
+        models.fito_atualizar_modelo(m["id"], {"molhamento_min_h": None, "segue_cadastro": 0}, por="teste")
         try:
             webapp._fito_rodada(tipo="manual", completo=True, disparado_por="teste")
             p = models.fito_processamentos(1)[0]
-            self.assertEqual(p["situacao"], "com_erros")
-            self.assertIn("falta molhamento_min_h", " ".join(p["erros"]))
+            self.assertIn("Target Spot", p["resumo"]["modelos_incompletos"])
+            self.assertFalse([e for e in (p["erros"] or []) if "Target Spot" in e])
         finally:
-            models.fito_atualizar_modelo(m["id"], {"molhamento_min_h": m["molhamento_min_h"]}, por="teste")
+            models.fito_atualizar_modelo(m["id"], {"molhamento_min_h": m["molhamento_min_h"],
+                                                   "segue_cadastro": m["segue_cadastro"]}, por="teste")
 
 
 class InteligenciaE4Test(unittest.TestCase):
@@ -560,7 +567,7 @@ class InteligenciaE4ProcessamentoTest(unittest.TestCase):
         dia = models.fito_indices(self.site, "Target Spot", inicio=hoje)[0]
         self.assertEqual((dia["irf"], dia["irf_faixa"]), (50.0, "Alto"))
         c = self._logado(models.MASTER_PRINCIPAL)
-        html = c.get(f"/inteligencia?fazenda={self.site}").get_data(as_text=True)
+        html = c.get(f"/inteligencia?fazenda={self.site}&doenca=Target Spot").get_data(as_text=True)
         self.assertIn("Risco futuro (IRF)", html)
         self.assertIn("IRF 50 · Alto", html)
         self.assertIn("Acerto das previsões", html)
@@ -568,3 +575,150 @@ class InteligenciaE4ProcessamentoTest(unittest.TestCase):
         self.assertTrue(models.fito_previsao(novo, "Target Spot"))
         models.delete_virtual_farm(novo)
         self.assertEqual(models.fito_previsao(novo, "Target Spot"), [])
+
+
+class InteligenciaDoencasBrasilTest(unittest.TestCase):
+    """Todas as doencas do Brasil de Doenças e Culturas tem modelo e indices (pedido do Alan, 10/12/2026)."""
+    setUpClass = InteligenciaE1Test.setUpClass
+    tearDown = InteligenciaE1Test.tearDown
+    _logado = InteligenciaE1Test._logado
+    setUp = InteligenciaE3ProcessamentoTest.setUp
+    NOVA = "Zzz Mancha Teste"
+    CHILE = "Zzz Doenca Chile"
+
+    def _limpar(self):
+        conn = models.get_db()
+        for en in (self.NOVA, self.CHILE):
+            for tabela in ("disease_translations",):
+                conn.execute(f"DELETE FROM {tabela} WHERE display_name_en = ?", (en,))
+            for tabela in ("fito_modelo_doenca", "fito_indice_diario", "fito_evento_infeccao", "fito_previsao_diaria",
+                           "doenca_cultura", "doenca_pais"):
+                conn.execute(f"DELETE FROM {tabela} WHERE doenca_en = ?", (en,))
+        conn.commit()
+        conn.close()
+
+    def _criar_doencas(self):
+        self.addCleanup(self._limpar)
+        conn = models.get_db()
+        conn.execute("INSERT INTO disease_translations (display_name_en, nome_pt, nome_cientifico, germ_temp_min,"
+                     " germ_temp_max, germ_ur_min, germ_molhamento_horas) VALUES (?, 'Zzz Mancha', 'Zzz sp.', 18, 28,"
+                     " 85, 10)", (self.NOVA,))
+        conn.execute("INSERT INTO disease_translations (display_name_en, nome_pt) VALUES (?, 'Zzz Chile')",
+                     (self.CHILE,))
+        conn.commit()
+        conn.close()
+        models.set_doenca_culturas(self.NOVA, ["Milho"])
+        chile = next(p for p in models.get_paises_doenca_slots() if p and "chile" in p.lower())
+        models.set_doenca_paises(self.CHILE, [chile])
+
+    def test_toda_doenca_do_brasil_ganha_modelo_que_segue_o_cadastro(self):
+        self._criar_doencas()
+        brasil = webapp._fito_sincronizar_modelos()
+        self.assertIn(self.NOVA, brasil)
+        self.assertNotIn(self.CHILE, brasil)
+        self.assertEqual(models.fito_modelos(self.CHILE), [])
+        m = models.fito_modelos(self.NOVA, so_ativos=True)[0]
+        self.assertEqual((m["versao"], m["modo"], m["segue_cadastro"], m["pressao_sem_monitoramento"]),
+                         (1, "sombra", 1, 1))
+        self.assertEqual((m["temp_min"], m["temp_max"], m["ur_min"], m["molhamento_min_h"], m["culturas"]),
+                         (18, 28, 85, 10, ["Milho"]))
+        # Mudou em Doenças e Culturas: o modelo acompanha.
+        models.save_disease_germ_limits(self.NOVA, 20, 30, 90, 8, False)
+        webapp._fito_sincronizar_modelos()
+        m = models.fito_modelos(self.NOVA, so_ativos=True)[0]
+        self.assertEqual((m["temp_min"], m["temp_max"], m["ur_min"], m["molhamento_min_h"]), (20, 30, 90, 8))
+        # Mudou aqui: fica independente.
+        c = self._logado(models.MASTER_PRINCIPAL)
+        form = {"segue_cadastro_enviado": "1", "segue_cadastro": "1", "temp_min": "22", "temp_max": "30", "ur_min": "90",
+                "molhamento_min_h": "8"}
+        r = c.post(f"/inteligencia/modelo/{m['id']}", data=form, headers={"X-Autosave": "1"})
+        self.assertTrue(r.get_json()["ok"])
+        self.assertFalse(r.get_json().get("reload"))
+        models.save_disease_germ_limits(self.NOVA, 15, 25, 80, 6, False)
+        webapp._fito_sincronizar_modelos()
+        m = models.fito_modelos(self.NOVA, so_ativos=True)[0]
+        self.assertEqual((m["segue_cadastro"], m["temp_min"], m["molhamento_min_h"]), (0, 22, 8))
+        # Marcar "Seguir" de novo: copia na hora e recarrega a tela.
+        form.update(temp_min="22")
+        r = c.post(f"/inteligencia/modelo/{m['id']}", data=form, headers={"X-Autosave": "1"})
+        self.assertTrue(r.get_json()["reload"])
+        m = models.fito_modelos(self.NOVA, so_ativos=True)[0]
+        self.assertEqual((m["segue_cadastro"], m["temp_min"], m["temp_max"], m["molhamento_min_h"]), (1, 15, 25, 6))
+        html = c.get("/inteligencia").get_data(as_text=True)
+        self.assertIn("Zzz Mancha", html)
+        self.assertNotIn("Zzz Chile", html)
+        self.assertIn("🌱 Milho", html)
+        self.assertIn("segue Doenças e Culturas", html)
+
+    def test_doenca_sem_germinacao_aparece_com_o_que_falta_e_nao_e_calculada(self):
+        self._criar_doencas()
+        models.save_disease_germ_limits(self.NOVA, None, None, None, None, False)
+        webapp._fito_rodada(tipo="manual", completo=True, disparado_por="teste")
+        self.assertIn(self.NOVA, models.fito_processamentos(1)[0]["resumo"]["modelos_incompletos"])
+        self.assertEqual(models.fito_indices(self.site, self.NOVA), [])
+        html = self._logado(models.MASTER_PRINCIPAL).get("/inteligencia").get_data(as_text=True)
+        self.assertIn("⚠ falta: temperatura mínima, temperatura máxima, umidade mínima, horas de molhamento", html)
+
+    def test_doenca_sem_esporos_usa_pressao_assumida_e_painel_mostra_todas(self):
+        self._criar_doencas()
+        webapp._fito_rodada(tipo="manual", completo=True, disparado_por="teste")
+        dias = models.fito_indices(self.site, self.NOVA)
+        self.assertTrue(dias)
+        self.assertTrue(all(d["pressao_inoculo"] == 1 and d["qualidade"]["pressao_assumida"] for d in dias))
+        self.assertEqual(models.fito_inoculo(self.site, self.NOVA), [])
+        c = self._logado(models.MASTER_PRINCIPAL)
+        html = c.get(f"/inteligencia?fazenda={self.site}").get_data(as_text=True)
+        self.assertIn("todas as doenças do Brasil", html)
+        self.assertIn("Zzz Mancha", html)
+        self.assertIn("assumida 1", html)
+        html = c.get(f"/inteligencia?fazenda={self.site}&doenca={self.NOVA}").get_data(as_text=True)
+        self.assertIn('id="detalhe-doenca"', html)
+        self.assertIn("pressão assumida do modelo (1)", html)
+
+    def test_cadastro_em_branco_usa_pesquisa_e_nunca_apaga(self):
+        self._criar_doencas()
+        conn = models.get_db()
+        conn.execute("UPDATE disease_translations SET nome_cientifico = 'Colletotrichum truncatum', germ_temp_min = NULL,"
+                     " germ_temp_max = NULL, germ_ur_min = NULL, germ_molhamento_horas = NULL WHERE display_name_en = ?",
+                     (self.NOVA,))
+        conn.commit()
+        conn.close()
+        webapp._fito_sincronizar_modelos()
+        m = models.fito_modelos(self.NOVA, so_ativos=True)[0]
+        self.assertEqual((m["temp_min"], m["temp_max"], m["ur_min"], m["molhamento_min_h"]), (20, 28, 95, 6))
+        self.assertIn("pesquisa do site", m["fonte_cientifica"])
+        conn = models.get_db()
+        conn.execute("UPDATE disease_translations SET nome_cientifico = 'Zzz sp.' WHERE display_name_en = ?", (self.NOVA,))
+        conn.commit()
+        conn.close()
+        webapp._fito_sincronizar_modelos()
+        m = models.fito_modelos(self.NOVA, so_ativos=True)[0]
+        self.assertEqual((m["temp_min"], m["molhamento_min_h"], m["segue_cadastro"]), (20, 6, 1))
+
+    def test_fundir_doencas_deixa_uma_versao_ativa(self):
+        self._criar_doencas()
+        conn = models.get_db()
+        conn.execute("INSERT INTO disease_translations (display_name_en, nome_pt, germ_temp_min, germ_temp_max,"
+                     " germ_ur_min, germ_molhamento_horas) VALUES ('Zzz Origem Fito', 'Zzz Origem', 10, 20, 80, 5)")
+        conn.commit()
+        conn.close()
+        webapp._fito_sincronizar_modelos()
+        origem = models.fito_modelos("Zzz Origem Fito", so_ativos=True)[0]
+        models.fito_nova_versao(origem["id"], por="teste")
+        self.assertTrue(models.fundir_doencas("Zzz Origem Fito", self.NOVA))
+        ativos = models.fito_modelos(self.NOVA, so_ativos=True)
+        self.assertEqual([(m["versao"], m["temp_min"]) for m in ativos], [(1, 18)])
+        self.assertEqual(models.fito_modelos("Zzz Origem Fito"), [])
+        conn = models.get_db()
+        conn.execute("DELETE FROM doenca_fusoes WHERE origem_en = 'Zzz Origem Fito'")
+        conn.commit()
+        conn.close()
+
+    def test_fazenda_fora_do_brasil_fica_de_fora(self):
+        fora = models.create_virtual_farm("Zzz Fito Chile", -33.45, -70.66, 30, country_code="CL")
+        try:
+            fazendas = webapp._fito_fazendas()
+            self.assertIn(self.site, fazendas)
+            self.assertNotIn(fora, fazendas)
+        finally:
+            models.delete_virtual_farm(fora)

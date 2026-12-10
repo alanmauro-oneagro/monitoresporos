@@ -19,10 +19,12 @@ def estado():
     return dict(_estado)
 
 
-def rodar(resolver, tipo="diario", completo=False, disparado_por=None, extra=None, fontes_inoculo=None):
+def rodar(resolver, tipo="diario", completo=False, disparado_por=None, extra=None, fontes_inoculo=None,
+          doencas=None):
     """`resolver()` -> (ligacoes {site: (principal, reserva)}, pontos {chave: {chave, tipo, lat, lon, descricao,
     store_tipo, store_chave, origem}}). `fontes_inoculo()` -> {doencas, fazendas {site: None (real) ou vizinhas
-    [(site, km)] (estimada)}, lookup, hoje}. Devolve o id do processamento ou None se ja' havia um rodando."""
+    [(site, km)] (estimada)}, lookup, hoje}. `doencas` = as que o motor acompanha (as do Brasil em Doenças e
+    Culturas; None = todos os modelos ativos). Devolve o id do processamento ou None se ja' havia um rodando."""
     if not _trava.acquire(blocking=False):
         return None
     proc = None
@@ -53,7 +55,7 @@ def rodar(resolver, tipo="diario", completo=False, disparado_por=None, extra=Non
                   "completo": completo, **(extra or {})}
         if fontes_inoculo:
             resumo.update(_rodar_inoculo(fontes_inoculo(), completo, erros))
-        resumo.update(_rodar_eventos(ligacoes, pontos, completo, erros))
+        resumo.update(_rodar_eventos(ligacoes, pontos, completo, erros, doencas))
         models.fito_finalizar_processamento(proc, resumo, erros)
         return proc
     except Exception as exc:
@@ -128,14 +130,16 @@ def _prob_da_fazenda(principal, reserva, cache):
     return resultado
 
 
-def _rodar_eventos(ligacoes, pontos, completo, erros):
+def _rodar_eventos(ligacoes, pontos, completo, erros, doencas=None):
     """Eventos (observados + previstos) e IIH de cada fazenda com clima x modelo ativo. Serie inteira em memoria;
-    grava tudo na 1a vez (ou `completo`), senao so' o que termina nos ultimos DIAS_REPROCESSAR dias."""
-    modelos = []
+    grava tudo na 1a vez (ou `completo`), senao so' o que termina nos ultimos DIAS_REPROCESSAR dias. Modelo com
+    parametro faltando fica de fora (lista `modelos_incompletos` no resumo, nao e' erro)."""
+    modelos, incompletos = [], []
     for m in models.fito_modelos(so_ativos=True):
-        falta = eventos.parametros_faltando(m)
-        if falta:
-            erros.append(f"modelo {m['doenca_en']} v{m['versao']}: falta {', '.join(falta)}")
+        if doencas is not None and m["doenca_en"] not in doencas:
+            continue
+        if eventos.parametros_faltando(m):
+            incompletos.append(m["doenca_en"])
         else:
             modelos.append(m)
     ja_tem = models.fito_resumo_indices()
@@ -174,4 +178,5 @@ def _rodar_eventos(ligacoes, pontos, completo, erros):
         except Exception as exc:
             erros.append(f"eventos {site}: {str(exc)[:200]}")
         _estado["pct"] = 75 + int(25 * i / max(1, len(itens)))
-    return {"eventos": n_eventos, "indice_dias": n_dias, "previsao_dias": n_previsao}
+    return {"eventos": n_eventos, "indice_dias": n_dias, "previsao_dias": n_previsao, "modelos": len(modelos),
+            "modelos_incompletos": incompletos}

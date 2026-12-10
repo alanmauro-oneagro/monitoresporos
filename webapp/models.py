@@ -1791,6 +1791,8 @@ def merge_duplicate_disease_translations(canonico_por_atual):
         ("fito_modelo_doenca", "doenca_en"), ("fito_inoculo_diario", "doenca_en"),
         ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"), ("fito_previsao_diaria", "doenca_en"),
             ):
+                if tabela == "fito_modelo_doenca":
+                    _fito_modelo_fica_no_destino(conn, sobra, canonico)
                 # OR IGNORE: se a canonica ja tiver uma linha com a mesma
                 # chave (tipo/idx/etc), mantem a dela -- o DELETE logo
                 # abaixo limpa o que sobrar da duplicata sem colidir.
@@ -3093,6 +3095,13 @@ _TABELAS_FUNGICIDA_DOENCA = (
 )
 
 
+def _fito_modelo_fica_no_destino(conn, origem_en, destino_en):
+    """Juntando doencas: se as duas tem modelo do motor, fica so' o do destino (senao uma versao da origem passaria
+    pro destino e ele ficaria com duas versoes ativas)."""
+    if conn.execute("SELECT 1 FROM fito_modelo_doenca WHERE doenca_en = ?", (destino_en,)).fetchone():
+        conn.execute("DELETE FROM fito_modelo_doenca WHERE doenca_en = ?", (origem_en,))
+
+
 def apelidos_de_doencas():
     """{origem_en: destino_en} das doencas fundidas (destino final, mesmo
     se o destino tambem foi fundido depois)."""
@@ -3138,6 +3147,7 @@ def fundir_doencas(origem_en, destino_en):
     for campo in ("nome_cientifico", "germ_temp_min", "germ_temp_max", "germ_ur_min", "germ_molhamento_horas"):
         if destino.get(campo) in (None, "") and origem.get(campo) not in (None, ""):
             conn.execute(f"UPDATE disease_translations SET {campo} = ? WHERE display_name_en = ?", (origem[campo], destino_en))
+    _fito_modelo_fica_no_destino(conn, origem_en, destino_en)
     for tabela, coluna in (("doenca_cultura", "doenca_en"), ("doenca_pais", "doenca_en")) + _TABELAS_FUNGICIDA_DOENCA:
         conn.execute(f"UPDATE OR IGNORE {tabela} SET {coluna} = ? WHERE {coluna} = ?", (destino_en, origem_en))
         conn.execute(f"DELETE FROM {tabela} WHERE {coluna} = ?", (origem_en,))
@@ -5211,7 +5221,7 @@ def desvincular_fazenda(user_id, ponto_id):
 FITO_CAMPOS_NUMERICOS = (
     "temp_min", "temp_otima_min", "temp_otima_max", "temp_max", "ur_min", "chuva_molha_mm",
     "molhamento_min_h", "tolerancia_interrupcao_h", "janela_iih_dias", "decaimento_iih",
-    "residual_padrao_dias", "chuva_lavagem_mm",
+    "residual_padrao_dias", "chuva_lavagem_mm", "pressao_sem_monitoramento",
 )
 FITO_CAMPOS_TEXTO = ("culturas", "fonte_cientifica", "observacao")
 FITO_DOENCA_INICIAL = "Target Spot"  # mancha-alvo (Corynespora cassiicola)
@@ -5347,6 +5357,17 @@ def _criar_tabelas_fito(conn):
         );
         """
     )
+    # Doencas do Brasil (pedido do Alan, 10/12/2026): o modelo segue a germinacao/culturas de Doencas e Culturas
+    # ate' alguem mudar essas condicoes aqui; doenca sem esporos no BioScout usa a pressao assumida.
+    try:
+        conn.execute("ALTER TABLE fito_modelo_doenca ADD COLUMN segue_cadastro INTEGER NOT NULL DEFAULT 1")
+        conn.execute("UPDATE fito_modelo_doenca SET segue_cadastro = 0 WHERE atualizado_por IS NOT NULL")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        conn.execute("ALTER TABLE fito_modelo_doenca ADD COLUMN pressao_sem_monitoramento REAL DEFAULT 1")
+    except sqlite3.OperationalError:
+        pass
 
 
 def _semear_modelos_fito(conn):
@@ -5408,7 +5429,7 @@ def fito_modelo(modelo_id):
 def fito_atualizar_modelo(modelo_id, campos, por=None):
     """Grava os campos editados na versao (so' os conhecidos)."""
     validos = {k: v for k, v in campos.items()
-               if k in FITO_CAMPOS_NUMERICOS + FITO_CAMPOS_TEXTO + ("agua_livre_inibe",)}
+               if k in FITO_CAMPOS_NUMERICOS + FITO_CAMPOS_TEXTO + ("agua_livre_inibe", "segue_cadastro")}
     if "culturas" in validos:
         validos["culturas"] = json.dumps(validos["culturas"] or [], ensure_ascii=False)
     if not validos:
@@ -5419,6 +5440,52 @@ def fito_atualizar_modelo(modelo_id, campos, por=None):
                  (*validos.values(), modelo_id))
     conn.commit()
     conn.close()
+
+
+FITO_CAMPOS_CADASTRO = ("temp_min", "temp_max", "ur_min", "molhamento_min_h", "agua_livre_inibe", "culturas")
+
+
+def fito_sincronizar_doencas(cadastro):
+    """Um modelo ativo por doenca do Brasil (pedido do Alan, 10/12/2026). `cadastro` = {doenca_en: {temp_min,
+    temp_max, ur_min, molhamento_min_h, agua_livre_inibe, culturas}} vindo de Doencas e Culturas. Doenca sem modelo
+    ganha a versao 1 (sombra); modelo ativo que ainda segue o cadastro (`segue_cadastro`) recebe o que mudou la'.
+    Devolve {"criados": n, "atualizados": n}."""
+    conn = get_db()
+    ativos = {r["doenca_en"]: dict(r) for r in conn.execute("SELECT * FROM fito_modelo_doenca WHERE ativo = 1")}
+    com_modelo = {r[0] for r in conn.execute("SELECT DISTINCT doenca_en FROM fito_modelo_doenca")}
+    criados = atualizados = 0
+    agora = _agora_cuiaba()
+    for doenca_en, campos in cadastro.items():
+        valores = {k: campos.get(k) for k in FITO_CAMPOS_CADASTRO}
+        if valores["agua_livre_inibe"] is not None:
+            valores["agua_livre_inibe"] = 1 if valores["agua_livre_inibe"] else 0
+        valores["culturas"] = json.dumps(sorted(valores["culturas"] or []), ensure_ascii=False)
+        fonte = ("Provisório: germinação da pesquisa do site pelo nome científico (Doenças e Culturas em branco)."
+                 if campos.get("origem") == "pesquisa" else "Provisório: germinação cadastrada em Doenças e Culturas.")
+        if doenca_en not in com_modelo:
+            conn.execute(
+                "INSERT INTO fito_modelo_doenca (doenca_en, versao, ativo, modo, culturas, temp_min, temp_max, ur_min,"
+                " chuva_molha_mm, molhamento_min_h, tolerancia_interrupcao_h, agua_livre_inibe, janela_iih_dias,"
+                " pressao_sem_monitoramento, segue_cadastro, fonte_cientifica, observacao, criado_em, criado_por)"
+                " VALUES (?, 1, 1, 'sombra', ?, ?, ?, ?, 0.2, ?, 0, ?, 14, 1, 1, ?, ?, ?, 'sistema')",
+                (doenca_en, valores["culturas"], valores["temp_min"], valores["temp_max"], valores["ur_min"],
+                 valores["molhamento_min_h"], valores["agua_livre_inibe"] or 0, fonte,
+                 "Pendente P4 do plano: referência bibliográfica e validação agronômica.", agora))
+            criados += 1
+            continue
+        atual = ativos.get(doenca_en)
+        if not atual or not atual.get("segue_cadastro"):
+            continue
+        # Em branco no cadastro nunca apaga o que o modelo ja' tem (culturas vazias = todas, tambem nao apaga).
+        mudou = {k: v for k, v in valores.items()
+                 if v is not None and not (k == "culturas" and v == "[]") and atual.get(k) != v}
+        if mudou:
+            conn.execute(f"UPDATE fito_modelo_doenca SET {', '.join(f'{k} = ?' for k in mudou)}, atualizado_em = ?"
+                         " WHERE id = ?", (*mudou.values(), agora, atual["id"]))
+            atualizados += 1
+    conn.commit()
+    conn.close()
+    return {"criados": criados, "atualizados": atualizados}
 
 
 def fito_nova_versao(modelo_id, por=None):
@@ -5661,6 +5728,32 @@ def fito_resumo_indices():
         " FROM fito_indice_diario i GROUP BY i.site_name, i.doenca_en").fetchall()
     conn.close()
     return {(r["site_name"], r["doenca_en"]): dict(r) for r in rows}
+
+
+def fito_painel_fazenda(site_name, eventos_desde):
+    """Painel das doencas de uma fazenda: {doenca: {"inoculo": ultima linha de fito_inoculo_diario, "indice": ultima
+    de fito_indice_diario (qualidade ja' lida), "eventos": observados que terminam desde `eventos_desde`}}."""
+    conn = get_db()
+    painel = {}
+    for r in conn.execute(
+            "SELECT * FROM fito_inoculo_diario i WHERE site_name = ? AND data = (SELECT MAX(data) FROM"
+            " fito_inoculo_diario j WHERE j.site_name = i.site_name AND j.doenca_en = i.doenca_en)", (site_name,)):
+        painel.setdefault(r["doenca_en"], {})["inoculo"] = dict(r)
+    for r in conn.execute(
+            "SELECT * FROM fito_indice_diario i WHERE site_name = ? AND data = (SELECT MAX(data) FROM"
+            " fito_indice_diario j WHERE j.site_name = i.site_name AND j.doenca_en = i.doenca_en)", (site_name,)):
+        d = dict(r)
+        try:
+            d["qualidade"] = json.loads(d.get("qualidade") or "{}")
+        except ValueError:
+            d["qualidade"] = {}
+        painel.setdefault(r["doenca_en"], {})["indice"] = d
+    for r in conn.execute(
+            "SELECT doenca_en, COUNT(*) AS n FROM fito_evento_infeccao WHERE site_name = ? AND origem = 'observado'"
+            " AND fim >= ? GROUP BY doenca_en", (site_name, eventos_desde)):
+        painel.setdefault(r["doenca_en"], {})["eventos"] = r["n"]
+    conn.close()
+    return painel
 
 
 _FITO_PREVISAO_COLUNAS = ("site_name", "doenca_en", "data_rodada", "data_alvo", "modelo_id", "dias_a_frente",

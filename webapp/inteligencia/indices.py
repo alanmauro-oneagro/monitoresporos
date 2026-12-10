@@ -53,10 +53,19 @@ def _dias(inicio, fim):
         d += timedelta(days=1)
 
 
+def pressao_assumida(modelo):
+    """Pressao usada quando a fazenda nao tem NENHUM dado de esporos da doenca (doenca nao monitorada pelo BioScout,
+    ou lida so' longe dali): a do modelo (padrao 1 = assume inoculo presente; o IIH fica so' climatico)."""
+    valor = modelo.get("pressao_sem_monitoramento")
+    return 1.0 if valor is None else float(valor)
+
+
 def calcular(site, modelo, eventos, inoculo_por_dia, favoraveis, qualidade, inicio, fim):
     """Linhas de `fito_indice_diario` de `inicio` a `fim` (dias observados). `favoraveis` = {dia: [favoraveis,
-    horas]}, `qualidade` = {dia: {...}} (vai pro JSON), `inoculo_por_dia` = {dia: linha de fito_inoculo_diario}."""
+    horas]}, `qualidade` = {dia: {...}} (vai pro JSON), `inoculo_por_dia` = {dia: linha de fito_inoculo_diario};
+    vazio = sem esporos dessa doenca na fazenda -> `pressao_assumida` todo dia."""
     cfg = configuracao(modelo)
+    assumida = None if inoculo_por_dia else pressao_assumida(modelo)
     sev = {}
     for e in eventos:
         if e["origem"] == "observado":
@@ -67,7 +76,7 @@ def calcular(site, modelo, eventos, inoculo_por_dia, favoraveis, qualidade, inic
         ino = inoculo_por_dia.get(dia) or {}
         if ino.get("pressao") is not None:
             ultima_pressao = (dia, ino["pressao"])
-        pressao = None
+        pressao = assumida
         if ultima_pressao and (date.fromisoformat(dia) - date.fromisoformat(ultima_pressao[0])).days <= DIAS_PRESSAO_VALIDA:
             pressao = ultima_pressao[1]
         contribuicoes = (contribuicoes + [sev.get(dia, 0) * (pressao or 0)])[-cfg["janela"]:]
@@ -80,6 +89,8 @@ def calcular(site, modelo, eventos, inoculo_por_dia, favoraveis, qualidade, inic
             "pressao_inoculo": pressao, "protecao": None, "horas_favoraveis": fav[0],
             "severidade_dia": round(sev.get(dia, 0), 3),
             "qualidade": json.dumps({**(qualidade.get(dia) or {}), "horas": fav[1],
-                                     "dias_sem_leitura": ino.get("dias_sem_leitura")}, ensure_ascii=False),
+                                     "dias_sem_leitura": ino.get("dias_sem_leitura"),
+                                     **({"pressao_assumida": True} if assumida is not None else {})},
+                                    ensure_ascii=False),
         })
     return linhas

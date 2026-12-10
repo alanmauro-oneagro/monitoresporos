@@ -2394,9 +2394,60 @@ ESPERA_BUSCA_BIOSCOUT_S = 20 * 60
 
 
 def _fito_fazendas():
-    """Fazendas que o motor acompanha: as ativas que existem, menos os pontos so' clima."""
+    """Fazendas que o motor acompanha: as ativas que existem no Brasil, menos os pontos so' clima (pais escolhido na
+    fazenda; sem escolha, pela coordenada -- mesma regra de Doenças e Culturas)."""
     clima = {v["site_name"] for v in models.get_all_virtual_farms() if v.get("tipo") == "clima"}
-    return [s["site_name"] for s in models.get_all_sites() if s["site_name"] not in clima]
+    pais_por_site, coords = models.get_all_site_countries(), _coords_all()
+
+    def no_brasil(site):
+        if site in pais_por_site:
+            return pais_por_site[site] == "BR"
+        c = coords.get(site)
+        return ((countries.detectar_pais_por_coordenada(*c) if c else None) or countries.DEFAULT_COUNTRY) == "BR"
+    return [s["site_name"] for s in models.get_all_sites() if s["site_name"] not in clima and no_brasil(s["site_name"])]
+
+
+def _fito_doencas_brasil():
+    """Doencas do grupo "Brasil" de Doenças e Culturas (pedido do Alan, 10/12/2026: todas tem os indices) com a
+    germinacao e as culturas de la': {doenca_en: {temp_min, temp_max, ur_min, molhamento_min_h, agua_livre_inibe,
+    culturas}}."""
+    info = models.get_all_disease_info()
+    pais_da_doenca, _ordem = _pais_de_cada_doenca(info, models.get_doenca_paises())
+    nome_brasil = _chave_alfabetica(countries.get_country("BR")["nome"])
+    culturas = models.get_doenca_culturas()
+    resultado = {}
+    for en, d in info.items():
+        if _chave_alfabetica(pais_da_doenca(en)) != nome_brasil:
+            continue
+        campos = {"temp_min": d.get("germ_temp_min"), "temp_max": d.get("germ_temp_max"),
+                  "ur_min": d.get("germ_ur_min"), "molhamento_min_h": d.get("germ_molhamento_horas"),
+                  "agua_livre_inibe": d.get("germ_agua_livre_inibe"), "culturas": sorted(culturas.get(en, ())),
+                  "origem": "cadastro"}
+        faltando = [k for k in ("temp_min", "temp_max", "ur_min", "molhamento_min_h") if campos[k] is None]
+        if faltando:
+            # Germinacao em branco em Doenças e Culturas: a pesquisa do site pelo nome cientifico (a mesma do botao
+            # "Buscar pelo nome científico" e do modelo da mancha-alvo na E1); sem pesquisa, fica faltando.
+            _chave, pesquisa = _pesquisa_germinacao_por_cientifico(d.get("nome_cientifico"))
+            if pesquisa:
+                de_pesquisa = {"temp_min": pesquisa["temp_min"], "temp_max": pesquisa["temp_max"],
+                               "ur_min": pesquisa["ur_min"], "molhamento_min_h": pesquisa["molhamento_horas"]}
+                for k in faltando:
+                    campos[k] = de_pesquisa[k]
+                if len(faltando) == 4:
+                    campos["agua_livre_inibe"] = pesquisa["agua_livre_inibe"]
+                campos["origem"] = "pesquisa"
+            elif len(faltando) == 4:
+                campos["agua_livre_inibe"] = None
+        resultado[en] = campos
+    return resultado
+
+
+def _fito_sincronizar_modelos():
+    """Cria o modelo de cada doenca do Brasil e atualiza os que seguem Doenças e Culturas. Devolve o conjunto das
+    doencas do Brasil (as que o motor processa)."""
+    cadastro = _fito_doencas_brasil()
+    models.fito_sincronizar_doencas(cadastro)
+    return set(cadastro)
 
 
 def _fito_resolver():
@@ -2433,7 +2484,7 @@ def _fito_resolver():
     return ligacoes, pontos
 
 
-def _fito_fontes_inoculo():
+def _fito_fontes_inoculo(doencas=None):
     """Fazendas e doencas da pressao de inoculo: fazenda real = None (as leituras dela); estimada = as fazendas
     reais no raio (o mesmo IDW da aba Graficos). Sempre as leituras completas (sem o corte por usuario)."""
     virtuais = {v["site_name"]: v for v in models.get_all_virtual_farms()}
@@ -2446,7 +2497,8 @@ def _fito_fontes_inoculo():
         elif vf.get("lat") is not None and vf.get("lon") is not None:
             fazendas[site] = virtual_farms.estacoes_no_raio(vf["lat"], vf["lon"], vf.get("raio_km") or 0, coords)
     return {
-        "doencas": sorted({m["doenca_en"] for m in models.fito_modelos(so_ativos=True)}),
+        "doencas": sorted({m["doenca_en"] for m in models.fito_modelos(so_ativos=True)} & set(doencas or ())
+                          if doencas is not None else {m["doenca_en"] for m in models.fito_modelos(so_ativos=True)}),
         "fazendas": fazendas,
         "lookup": data_reader.build_disease_concentration_lookup(data_reader._todas_leituras()),
         "hoje": _hoje_cuiaba().isoformat(),
@@ -2473,8 +2525,9 @@ def _fito_rodada(tipo="diario", completo=False, disparado_por=None, buscar_biosc
         if buscar_bioscout:
             erro = _fito_buscar_bioscout()
             extra["bioscout"] = erro or "ok"
+        doencas = _fito_sincronizar_modelos()
         proc = fito_proc.rodar(_fito_resolver, tipo=tipo, completo=completo, disparado_por=disparado_por,
-                               extra=extra, fontes_inoculo=_fito_fontes_inoculo)
+                               extra=extra, fontes_inoculo=lambda: _fito_fontes_inoculo(doencas), doencas=doencas)
         if proc and tipo == "diario":
             models.set_setting("fito_ultimo_dia", _agora_cuiaba_dt().strftime("%Y-%m-%d"))
         return proc
@@ -3937,18 +3990,63 @@ def _fito_tela_eventos(escolhida, ativos, pontos):
     return resultado
 
 
+_FITO_ORDEM_FAIXA = {"Muito alto": 3, "Alto": 2, "Médio": 1, "Baixo": 0}
+
+
+def _fito_modelos_da_tela(brasil, traducoes, monitoradas):
+    """Modelos ativos das doencas do Brasil, com nome, o que falta e o grupo (1a cultura na ordem das culturas)."""
+    culturas = models.get_culturas_ativas()
+    ativos = []
+    for m in models.fito_modelos(so_ativos=True):
+        if m["doenca_en"] not in brasil:
+            continue
+        t = traducoes.get(m["doenca_en"]) or {}
+        m["nome_pt"] = t.get("nome_pt") or m["doenca_en"]
+        m["nome_cientifico"] = t.get("nome_cientifico")
+        m["anteriores"] = [v for v in models.fito_modelos(m["doenca_en"]) if v["id"] != m["id"]]
+        m["falta"] = [fito_modelos.FALTA_CADASTRO.get(c, fito_modelos.ROTULOS.get(c, c).lower())
+                      for c in fito_eventos.parametros_faltando(m)]
+        m["monitorada"] = m["doenca_en"] in monitoradas
+        m["grupo"] = next((c for c in culturas if c in m["culturas"]), m["culturas"][0] if m["culturas"] else "")
+        ativos.append(m)
+    ordem = {c: i for i, c in enumerate(culturas)}
+    ativos.sort(key=lambda m: (m["grupo"] == "", ordem.get(m["grupo"], len(ordem)), _chave_alfabetica(m["nome_pt"])))
+    grupos = []
+    for m in ativos:
+        if not grupos or grupos[-1]["cultura"] != m["grupo"]:
+            grupos.append({"cultura": m["grupo"], "modelos": []})
+        grupos[-1]["modelos"].append(m)
+    return ativos, grupos
+
+
+def _fito_painel(site, ativos):
+    """Uma linha por doenca do Brasil na fazenda: esporos, IIH, IRF e eventos dos ultimos 30 dias, das mais urgentes
+    (IRF, depois IIH) pras menos."""
+    painel = models.fito_painel_fazenda(site, (_hoje_cuiaba() - timedelta(days=30)).isoformat())
+    linhas = []
+    for m in ativos:
+        p = painel.get(m["doenca_en"]) or {}
+        indice = p.get("indice") or {}
+        linhas.append({"modelo": m, "inoculo": p.get("inoculo"), "indice": indice, "eventos": p.get("eventos", 0),
+                       "assumida": bool((indice.get("qualidade") or {}).get("pressao_assumida"))})
+    linhas.sort(key=lambda l: (-_FITO_ORDEM_FAIXA.get(l["indice"].get("irf_faixa"), -1),
+                               -_FITO_ORDEM_FAIXA.get(l["indice"].get("iih_faixa"), -1),
+                               -(l["indice"].get("irf") or 0), -(l["indice"].get("iih") or 0),
+                               _chave_alfabetica(l["modelo"]["nome_pt"])))
+    return linhas
+
+
 @app.route("/inteligencia")
 @login_required
 @master_required
 def inteligencia():
-    """Inteligência Fitossanitária (modo sombra, so' Master): modelos de doenca, processamento diario, clima
-    diario (E1), pressao de inoculo (E2), eventos + IIH (E3) e IRF + previsao de 5 dias (E4) por fazenda, cada um com a conferencia contra os dados de agora."""
+    """Inteligência Fitossanitária (modo sombra, so' Master): um modelo por doenca do Brasil de Doenças e Culturas
+    (pedido do Alan, 10/12/2026), processamento diario, clima diario (E1), pressao de inoculo (E2), eventos + IIH
+    (E3) e IRF + previsao de 5 dias (E4) por fazenda -- painel com todas as doencas e o detalhe de uma, cada um com
+    a conferencia contra os dados de agora."""
+    brasil = _fito_sincronizar_modelos()
     traducoes = models.get_all_disease_translations()
-    ativos = models.fito_modelos(so_ativos=True)
-    for m in ativos:
-        m["nome_pt"] = (traducoes.get(m["doenca_en"]) or {}).get("nome_pt") or m["doenca_en"]
-        m["nome_cientifico"] = (traducoes.get(m["doenca_en"]) or {}).get("nome_cientifico")
-        m["anteriores"] = [v for v in models.fito_modelos(m["doenca_en"]) if v["id"] != m["id"]]
+    ativos, grupos_modelos = _fito_modelos_da_tela(brasil, traducoes, set(data_reader.sites_por_doenca()))
     ligacoes, pontos, resumo = models.fito_site_clima(), models.fito_pontos_clima(), models.fito_resumo_clima()
     resumo_inoculo, resumo_indices = models.fito_resumo_inoculo(), models.fito_resumo_indices()
     for site, _doenca in resumo_inoculo:
@@ -3959,12 +4057,22 @@ def inteligencia():
         l["ponto"] = (pontos.get(l["ponto_principal"]) or {"chave": l["ponto_principal"]}) if l["ponto_principal"] else None
         l["resumo"] = resumo.get(l["ponto_principal"]) or {}
         l["reserva"] = pontos.get(l["ponto_reserva"]) if l["ponto_reserva"] else None
-        l["inoculo"] = [dict(resumo_inoculo[(l["site_name"], m["doenca_en"])], nome_pt=m["nome_pt"])
-                        for m in ativos if (l["site_name"], m["doenca_en"]) in resumo_inoculo]
-        l["indices"] = [dict(resumo_indices[(l["site_name"], m["doenca_en"])], nome_pt=m["nome_pt"])
-                        for m in ativos if (l["site_name"], m["doenca_en"]) in resumo_indices]
+        indices = [dict(resumo_indices[(l["site_name"], m["doenca_en"])], nome_pt=m["nome_pt"])
+                   for m in ativos if (l["site_name"], m["doenca_en"]) in resumo_indices]
+        l["com_indices"] = len(indices)
+        l["com_inoculo"] = sum(1 for m in ativos if (l["site_name"], m["doenca_en"]) in resumo_inoculo)
+        l["iih_alto"] = sorted((i for i in indices if _FITO_ORDEM_FAIXA.get(i["iih_faixa"], 0) >= 2),
+                               key=lambda i: -(i["iih"] or 0))
+        l["irf_alto"] = sorted((i for i in indices if _FITO_ORDEM_FAIXA.get(i["irf_faixa"], 0) >= 2),
+                               key=lambda i: -(i["irf"] or 0))
     escolhida = next((l for l in fazendas if l["site_name"] == request.args.get("fazenda")), None)
-    dias, inoculo = [], []
+    dias, inoculo, painel, doenca_escolhida = [], [], [], None
+    if escolhida:
+        painel = _fito_painel(escolhida["site_name"], ativos)
+        pedida = request.args.get("doenca")
+        doenca_escolhida = next((l["modelo"] for l in painel if l["modelo"]["doenca_en"] == pedida), None)
+        if doenca_escolhida is None and painel and (painel[0]["indice"] or painel[0]["inoculo"]):
+            doenca_escolhida = painel[0]["modelo"]
     if escolhida and escolhida["ponto"]:
         ponto = escolhida["ponto"]
         inicio = (_hoje_cuiaba() - timedelta(days=14)).isoformat()
@@ -3981,15 +4089,13 @@ def inteligencia():
             for d in dias:
                 agora = fito_clima.agregar_dia(por_dia.get(d["data"], []))
                 d["confere"] = None if agora is None else all(agora[c] == d[c] for c in campos)
-    if escolhida and escolhida["inoculo"]:
+    if escolhida and doenca_escolhida:
         # Conferencia do inoculo: refaz a serie com as leituras de agora (CSV do BioScout / IDW) e compara.
-        fontes = _fito_fontes_inoculo()
-        site = escolhida["site_name"]
-        inicio = (_hoje_cuiaba() - timedelta(days=13)).isoformat()
-        for m in ativos:
-            gravado = models.fito_inoculo(site, m["doenca_en"])
-            if not gravado:
-                continue
+        site, m = escolhida["site_name"], doenca_escolhida
+        gravado = models.fito_inoculo(site, m["doenca_en"])
+        if gravado:
+            fontes = _fito_fontes_inoculo([m["doenca_en"]])
+            inicio = (_hoje_cuiaba() - timedelta(days=13)).isoformat()
             refeito = {}
             if site in fontes["fazendas"]:
                 refeito = {l["data"]: l for l in fito_inoculo.calcular(
@@ -4007,11 +4113,15 @@ def inteligencia():
                             "perigo": next((d["limiar_perigo"] for d in reversed(gravado) if d["limiar_perigo"]), None),
                             "atencao": next((d["limiar_atencao"] for d in reversed(gravado) if d["limiar_atencao"]), None)},
             })
-    infeccao = _fito_tela_eventos(escolhida, ativos, pontos) if escolhida and escolhida["ponto"] else []
+    infeccao = (_fito_tela_eventos(escolhida, [doenca_escolhida], pontos)
+                if escolhida and escolhida["ponto"] and doenca_escolhida else [])
+    completos = sum(1 for m in ativos if not m["falta"])
     return render_template(
-        "inteligencia.html", modelos=ativos, grupos=fito_modelos.GRUPOS, rotulos={c[0]: c for c in fito_modelos.CAMPOS},
+        "inteligencia.html", modelos=ativos, grupos_modelos=grupos_modelos, grupos=fito_modelos.GRUPOS,
+        rotulos={c[0]: c for c in fito_modelos.CAMPOS}, completos=completos,
         culturas=models.get_culturas_ativas(), processamentos=models.fito_processamentos(10), fazendas=fazendas,
-        escolhida=escolhida, dias=dias, inoculo=inoculo, infeccao=infeccao, hoje=_hoje_cuiaba().isoformat(), hora_fito=HORA_FITO,
+        escolhida=escolhida, painel=painel, doenca_escolhida=doenca_escolhida, dias=dias, inoculo=inoculo,
+        infeccao=infeccao, hoje=_hoje_cuiaba().isoformat(), hora_fito=HORA_FITO,
         ultimo_dia=models.get_setting("fito_ultimo_dia"),
     )
 
@@ -4026,7 +4136,12 @@ def inteligencia_modelo_salvar(modelo_id):
     campos, erro = fito_modelos.ler_formulario(request.form, set(models.get_culturas_ativas()), atual=modelo)
     if erro:
         return _save_response(erro, "inteligencia", ok=False)
+    campos["segue_cadastro"] = fito_modelos.segue_cadastro(campos, modelo)
     models.fito_atualizar_modelo(modelo_id, campos, por=current_user.username)
+    if campos["segue_cadastro"] and not modelo.get("segue_cadastro"):
+        # Voltou a seguir Doenças e Culturas: copia de la' na hora e recarrega pra mostrar os valores.
+        _fito_sincronizar_modelos()
+        return _save_response("Modelo voltou a seguir Doenças e Culturas.", "inteligencia", extra={"reload": True})
     return _save_response("Modelo salvo.", "inteligencia")
 
 

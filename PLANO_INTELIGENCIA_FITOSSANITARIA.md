@@ -2,7 +2,7 @@
 
 > Documento de análise e proposta. **Nenhum código, tabela ou dado foi alterado.**
 > Data da análise: 09/12/2026, branch `main`.
-> **Andamento:** E1 (fundação), E2 (pressão de inóculo), E3 (eventos + IIH) e E4 (IRF + previsão de 5 dias) aprovadas e entregues em 09-10/12/2026 — ver a seção 6.
+> **Andamento:** E1 (fundação), E2 (pressão de inóculo), E3 (eventos + IIH) e E4 (IRF + previsão de 5 dias) aprovadas e entregues em 09-10/12/2026; em 10/12/2026 o motor passou a cobrir **todas as doenças do Brasil** de Doenças e Culturas (pedido do Alan) — ver a seção 6.
 > As afirmações sobre o sistema atual vêm do código e dos arquivos do repositório. O que não pôde ser confirmado está marcado como **⚠ PENDÊNCIA**.
 
 ---
@@ -666,6 +666,14 @@ Cada etapa vai para o QAP, é validada e só então vai para produção. Nenhuma
   - selo do IRF;
   - quadro de 5 dias (horas favoráveis, evento previsto, chuva, probabilidade, confiança, favorabilidade, IRF);
   - tabela "Acerto das previsões": por faixa do IRF previsto, quantos dias tiveram evento observado, desta fazenda e de todas. É a comparação do critério de aceite, a olhar depois de 2–3 semanas em sombra.
+
+**Todas as doenças do Brasil (10/12/2026, pedido do Alan):**
+- Cada doença do grupo "Brasil" de Doenças e Culturas (mesma regra de país da tela) ganha sozinha um modelo em modo sombra, com a germinação e as culturas de lá. Se a germinação estiver em branco, usa a pesquisa do site pelo nome científico (a mesma da mancha-alvo na E1); sem pesquisa, o modelo fica "⚠ falta: …" e não é calculado. Isso aparece no resumo da rodada, não como erro.
+- `segue_cadastro`: enquanto marcado, o que muda em Doenças e Culturas muda no modelo. Campo em branco lá nunca apaga valor do modelo. Mudar temperatura, umidade, molhamento, água livre ou culturas na tela do motor deixa o modelo independente; marcar de novo copia na hora.
+- Só fazendas do Brasil entram no motor (país escolhido na fazenda; sem escolha, pela coordenada).
+- Doença sem esporos na fazenda (não monitorada pelo BioScout, ou lida só longe dali): o IIH/IRF usa a **pressão assumida** do modelo, campo novo `pressao_sem_monitoramento`, padrão 1. Com isso o índice fica só climático, e a tela marca "assumida". Provisório (P4).
+- Tela: modelos agrupados por cultura e recolhidos. Na lista de fazendas, as colunas "IIH alto" e "IRF alto". Por fazenda, um **painel com todas as doenças** (esporos, tendência, eventos de 30 dias, IIH, IRF), da mais urgente para a menos; clicar abre o detalhe de uma doença.
+- Volume: uma série por fazenda × doença. A 1ª rodada completa grava todo o histórico (~430 dias por par).
 
 Ordem de segurança:
 - E1 a E4 só **leem** dados existentes e gravam em tabelas novas, com risco zero para os dados atuais.
