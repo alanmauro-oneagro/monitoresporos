@@ -2,7 +2,7 @@
 
 > Documento de análise e proposta. **Nenhum código, tabela ou dado foi alterado.**
 > Data da análise: 09/12/2026, branch `main`.
-> **Andamento:** E1 (fundação), E2 (pressão de inóculo), E3 (eventos + IIH) e E4 (IRF + previsão de 5 dias) aprovadas e entregues em 09-10/12/2026; em 10/12/2026 o motor passou a cobrir **todas as doenças do Brasil** de Doenças e Culturas (pedido do Alan) — ver a seção 6.
+> **Andamento:** E1 (fundação), E2 (pressão de inóculo), E3 (eventos + IIH) e E4 (IRF + previsão de 5 dias) aprovadas e entregues em 09-10/12/2026; em 10/12/2026 o motor passou a cobrir **todas as doenças do Brasil** de Doenças e Culturas (pedido do Alan), com busca dos dados faltantes e germinação sem cópia — ver a seção 6.
 > As afirmações sobre o sistema atual vêm do código e dos arquivos do repositório. O que não pôde ser confirmado está marcado como **⚠ PENDÊNCIA**.
 
 ---
@@ -674,6 +674,12 @@ Cada etapa vai para o QAP, é validada e só então vai para produção. Nenhuma
 - Doença sem esporos na fazenda (não monitorada pelo BioScout, ou lida só longe dali): o IIH/IRF usa a **pressão assumida** do modelo, campo novo `pressao_sem_monitoramento`, padrão 1. Com isso o índice fica só climático, e a tela marca "assumida". Provisório (P4).
 - Tela: modelos agrupados por cultura e recolhidos. Na lista de fazendas, as colunas "IIH alto" e "IRF alto". Por fazenda, um **painel com todas as doenças** (esporos, tendência, eventos de 30 dias, IIH, IRF), da mais urgente para a menos; clicar abre o detalhe de uma doença.
 - Volume: uma série por fazenda × doença. A 1ª rodada completa grava todo o histórico (~430 dias por par).
+
+**Dados faltantes e base sem duplicação (10/12/2026, pedido do Alan):**
+- Busca da germinação em camadas (`_buscar_germinacao`): nome científico, nome em inglês, nome em português e apelidos comuns (`_APELIDOS_GERMINACAO`, ex.: "Two Celled Spore"/"Septoriose" → *Septoria*). Botão **"Buscar dados faltantes"** na tela grava o que achar só nos campos vazios de Doenças e Culturas. O que nada acha vai para a caixa "Precisa de validação do agrônomo".
+- Oídio (água livre atrapalha, sem horas de molhamento): no motor, molhamento = 6 h seguidas de UR alta sem chuva (`FITO_HORAS_UR_SEM_MOLHAMENTO`). Provisório (P4); Doenças e Culturas não muda.
+- **Germinação sem cópia:** o modelo ativo que segue Doenças e Culturas não guarda temperatura, umidade, molhamento, água livre nem culturas; lê de lá na hora (`models._fito_com_cadastro`). O valor guardado só vale onde o cadastro está em branco. Ajustar na tela (deixa de seguir) grava tudo; "Nova versão" guarda na versão antiga os valores daquele momento. Substitui o "campo em branco lá nunca apaga" acima: em branco lá e sem pesquisa = "falta".
+- **Previsões com mais de 30 dias** viram um resumo do acerto por fazenda, doença e faixa (`fito_acerto_resumo`) e o detalhe é apagado a cada rodada (`fito_limpar_previsoes`). O "Acerto das previsões" soma o detalhe e o resumo.
 
 Ordem de segurança:
 - E1 a E4 só **leem** dados existentes e gravam em tabelas novas, com risco zero para os dados atuais.

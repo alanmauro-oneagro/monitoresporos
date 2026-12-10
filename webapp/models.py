@@ -1789,7 +1789,7 @@ def merge_duplicate_disease_translations(canonico_por_atual):
                 ("fungicida_ordem", "doenca"), ("fungicida_registro_bloqueado", "doenca"),
         ("fungicida_nota_doenca", "doenca"), ("fungicida_importado_item", "doenca"), ("fungicida_monitoramento", "doenca"),
         ("fito_modelo_doenca", "doenca_en"), ("fito_inoculo_diario", "doenca_en"),
-        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"), ("fito_previsao_diaria", "doenca_en"),
+        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"), ("fito_previsao_diaria", "doenca_en"), ("fito_acerto_resumo", "doenca_en"),
             ):
                 if tabela == "fito_modelo_doenca":
                     _fito_modelo_fica_no_destino(conn, sobra, canonico)
@@ -1872,7 +1872,7 @@ def delete_disease_translation(display_name_en):
         ("fungicida_ordem", "doenca"), ("fungicida_registro_bloqueado", "doenca"),
         ("fungicida_nota_doenca", "doenca"), ("fungicida_importado_item", "doenca"), ("fungicida_monitoramento", "doenca"),
         ("fito_modelo_doenca", "doenca_en"), ("fito_inoculo_diario", "doenca_en"),
-        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"), ("fito_previsao_diaria", "doenca_en"),
+        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"), ("fito_previsao_diaria", "doenca_en"), ("fito_acerto_resumo", "doenca_en"),
     ):
         conn.execute(f"DELETE FROM {tabela} WHERE {coluna} = ?", (display_name_en,))
     conn.execute("DELETE FROM disease_translations WHERE display_name_en = ?", (display_name_en,))
@@ -3091,7 +3091,7 @@ _TABELAS_FUNGICIDA_DOENCA = (
     ("fungicida_registro_bloqueado", "doenca"), ("fungicida_nota_doenca", "doenca"),
     ("fungicida_importado_item", "doenca"), ("fungicida_monitoramento", "doenca"),
     ("fito_modelo_doenca", "doenca_en"), ("fito_inoculo_diario", "doenca_en"),
-        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"), ("fito_previsao_diaria", "doenca_en"),
+        ("fito_evento_infeccao", "doenca_en"), ("fito_indice_diario", "doenca_en"), ("fito_previsao_diaria", "doenca_en"), ("fito_acerto_resumo", "doenca_en"),
 )
 
 
@@ -3615,7 +3615,7 @@ _VIRTUAL_FARM_RENAME_TABLES = (
     "site_country_overrides", "site_climate_notes", "ndvi_agendamento", "ndvi_whatsapp_ativos",
     "whatsapp_schedule_horarios", "site_solo_cache", "cliente_pontos", "planos_fazenda", "fazendas_dados",
     "fito_site_clima", "fito_inoculo_diario", "fito_evento_infeccao", "fito_indice_diario",
-    "fito_previsao_diaria",
+    "fito_previsao_diaria", "fito_acerto_resumo",
 )
 
 
@@ -3724,6 +3724,7 @@ def delete_virtual_farm(site_name):
     conn.execute("DELETE FROM fito_evento_infeccao WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM fito_indice_diario WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM fito_previsao_diaria WHERE site_name = ?", (site_name,))
+    conn.execute("DELETE FROM fito_acerto_resumo WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM weather_station_overrides WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM farm_ndvi_area WHERE site_name = ?", (site_name,))
     conn.execute("DELETE FROM farm_ndvi_car WHERE site_name = ?", (site_name,))
@@ -5329,6 +5330,17 @@ def _criar_tabelas_fito(conn):
             PRIMARY KEY (site_name, doenca_en, data)
         );
 
+        CREATE TABLE IF NOT EXISTS fito_acerto_resumo (
+            site_name TEXT NOT NULL,
+            doenca_en TEXT NOT NULL,
+            faixa TEXT,
+            previsoes INTEGER NOT NULL,
+            com_evento INTEGER NOT NULL,
+            ate TEXT,
+            gravado_em TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_fito_acerto_resumo ON fito_acerto_resumo (site_name, doenca_en);
+
         CREATE TABLE IF NOT EXISTS fito_previsao_diaria (
             site_name TEXT NOT NULL,
             doenca_en TEXT NOT NULL,
@@ -5406,6 +5418,39 @@ def _fito_modelo_dict(row):
     return d
 
 
+# Germinacao sem copia (pedido do Alan, 10/12/2026): o modelo ATIVO que segue Doencas e Culturas nao guarda as
+# condicoes de la' -- le na hora. `app` registra a fonte ({doenca_en: campos}); o valor gravado so' vale quando o
+# cadastro esta' em branco (ultimo conhecido) ou quando o modelo foi ajustado na tela (deixa de seguir).
+_fito_fonte_cadastro = [None]
+
+
+def fito_definir_fonte_cadastro(funcao):
+    _fito_fonte_cadastro[0] = funcao
+
+
+def _fito_valores_do_cadastro(campos):
+    """Condicoes do cadastro no formato do modelo, so' as que tem valor."""
+    valores = {}
+    for k in FITO_CAMPOS_CADASTRO:
+        v = campos.get(k)
+        if v is None or (k == "culturas" and not v):
+            continue
+        valores[k] = (1 if v else 0) if k == "agua_livre_inibe" else (sorted(v) if k == "culturas" else v)
+    return valores
+
+
+def _fito_com_cadastro(modelos):
+    seguem = [m for m in modelos if m.get("ativo") and m.get("segue_cadastro")]
+    if not seguem or not _fito_fonte_cadastro[0]:
+        return modelos
+    cadastro = _fito_fonte_cadastro[0]()
+    for m in seguem:
+        c = cadastro.get(m["doenca_en"]) or {}
+        m.update(_fito_valores_do_cadastro(c))
+        m["origem_cadastro"], m["busca_cadastro"], m["horas_ur"] = c.get("origem"), c.get("busca"), c.get("horas_ur")
+    return modelos
+
+
 def fito_modelos(doenca_en=None, so_ativos=False):
     sql, args = "SELECT * FROM fito_modelo_doenca WHERE 1 = 1", []
     if doenca_en:
@@ -5416,14 +5461,14 @@ def fito_modelos(doenca_en=None, so_ativos=False):
     conn = get_db()
     rows = conn.execute(sql + " ORDER BY doenca_en, versao DESC", args).fetchall()
     conn.close()
-    return [_fito_modelo_dict(r) for r in rows]
+    return _fito_com_cadastro([_fito_modelo_dict(r) for r in rows])
 
 
 def fito_modelo(modelo_id):
     conn = get_db()
     row = conn.execute("SELECT * FROM fito_modelo_doenca WHERE id = ?", (modelo_id,)).fetchone()
     conn.close()
-    return _fito_modelo_dict(row) if row else None
+    return _fito_com_cadastro([_fito_modelo_dict(row)])[0] if row else None
 
 
 def fito_atualizar_modelo(modelo_id, campos, por=None):
@@ -5447,45 +5492,39 @@ FITO_CAMPOS_CADASTRO = ("temp_min", "temp_max", "ur_min", "molhamento_min_h", "a
 
 def fito_sincronizar_doencas(cadastro):
     """Um modelo ativo por doenca do Brasil (pedido do Alan, 10/12/2026). `cadastro` = {doenca_en: {temp_min,
-    temp_max, ur_min, molhamento_min_h, agua_livre_inibe, culturas}} vindo de Doencas e Culturas. Doenca sem modelo
-    ganha a versao 1 (sombra); modelo ativo que ainda segue o cadastro (`segue_cadastro`) recebe o que mudou la'.
-    Devolve {"criados": n, "atualizados": n}."""
+    temp_max, ur_min, molhamento_min_h, agua_livre_inibe, culturas, origem}} vindo de Doencas e Culturas. Doenca sem
+    modelo ganha a versao 1 (sombra, seguindo o cadastro); o modelo ativo que segue o cadastro nao guarda copia
+    (`_fito_com_cadastro` le na hora): o que o cadastro tem e' apagado da linha, o que esta' em branco la' fica como
+    ultimo valor conhecido. Devolve {"criados": n, "limpos": n}."""
     conn = get_db()
     ativos = {r["doenca_en"]: dict(r) for r in conn.execute("SELECT * FROM fito_modelo_doenca WHERE ativo = 1")}
     com_modelo = {r[0] for r in conn.execute("SELECT DISTINCT doenca_en FROM fito_modelo_doenca")}
-    criados = atualizados = 0
+    criados = limpos = 0
     agora = _agora_cuiaba()
     for doenca_en, campos in cadastro.items():
-        valores = {k: campos.get(k) for k in FITO_CAMPOS_CADASTRO}
-        if valores["agua_livre_inibe"] is not None:
-            valores["agua_livre_inibe"] = 1 if valores["agua_livre_inibe"] else 0
-        valores["culturas"] = json.dumps(sorted(valores["culturas"] or []), ensure_ascii=False)
-        fonte = ("Provisório: germinação da pesquisa do site pelo nome científico (Doenças e Culturas em branco)."
+        fonte = ("Provisório: germinação da pesquisa do site (Doenças e Culturas em branco)."
                  if campos.get("origem") == "pesquisa" else "Provisório: germinação cadastrada em Doenças e Culturas.")
         if doenca_en not in com_modelo:
             conn.execute(
-                "INSERT INTO fito_modelo_doenca (doenca_en, versao, ativo, modo, culturas, temp_min, temp_max, ur_min,"
-                " chuva_molha_mm, molhamento_min_h, tolerancia_interrupcao_h, agua_livre_inibe, janela_iih_dias,"
-                " pressao_sem_monitoramento, segue_cadastro, fonte_cientifica, observacao, criado_em, criado_por)"
-                " VALUES (?, 1, 1, 'sombra', ?, ?, ?, ?, 0.2, ?, 0, ?, 14, 1, 1, ?, ?, ?, 'sistema')",
-                (doenca_en, valores["culturas"], valores["temp_min"], valores["temp_max"], valores["ur_min"],
-                 valores["molhamento_min_h"], valores["agua_livre_inibe"] or 0, fonte,
-                 "Pendente P4 do plano: referência bibliográfica e validação agronômica.", agora))
+                "INSERT INTO fito_modelo_doenca (doenca_en, versao, ativo, modo, culturas, chuva_molha_mm,"
+                " tolerancia_interrupcao_h, agua_livre_inibe, janela_iih_dias, pressao_sem_monitoramento,"
+                " segue_cadastro, fonte_cientifica, observacao, criado_em, criado_por)"
+                " VALUES (?, 1, 1, 'sombra', '[]', 0.2, 0, 0, 14, 1, 1, ?, ?, ?, 'sistema')",
+                (doenca_en, fonte, "Pendente P4 do plano: referência bibliográfica e validação agronômica.", agora))
             criados += 1
             continue
         atual = ativos.get(doenca_en)
         if not atual or not atual.get("segue_cadastro"):
             continue
-        # Em branco no cadastro nunca apaga o que o modelo ja' tem (culturas vazias = todas, tambem nao apaga).
-        mudou = {k: v for k, v in valores.items()
-                 if v is not None and not (k == "culturas" and v == "[]") and atual.get(k) != v}
-        if mudou:
-            conn.execute(f"UPDATE fito_modelo_doenca SET {', '.join(f'{k} = ?' for k in mudou)}, atualizado_em = ?"
-                         " WHERE id = ?", (*mudou.values(), agora, atual["id"]))
-            atualizados += 1
+        vazio = {"culturas": "[]", "agua_livre_inibe": 0}
+        copia = [k for k in _fito_valores_do_cadastro(campos) if atual.get(k) not in (None, vazio.get(k))]
+        if copia:
+            conn.execute(f"UPDATE fito_modelo_doenca SET {', '.join(f'{k} = ?' for k in copia)} WHERE id = ?",
+                         (*(vazio.get(k) for k in copia), atual["id"]))
+            limpos += 1
     conn.commit()
     conn.close()
-    return {"criados": criados, "atualizados": atualizados}
+    return {"criados": criados, "limpos": limpos}
 
 
 def fito_nova_versao(modelo_id, por=None):
@@ -5496,6 +5535,14 @@ def fito_nova_versao(modelo_id, por=None):
         conn.close()
         return None
     atual = dict(atual)
+    if atual.get("ativo") and atual.get("segue_cadastro"):
+        # A versao que vai pro historico guarda as condicoes daquele momento (so' a ativa fica sem copia).
+        efetivo = fito_modelo(modelo_id)
+        guardar = {k: (json.dumps(efetivo[k], ensure_ascii=False) if k == "culturas" else efetivo[k])
+                   for k in FITO_CAMPOS_CADASTRO}
+        conn.execute(f"UPDATE fito_modelo_doenca SET {', '.join(f'{k} = ?' for k in guardar)}, segue_cadastro = 0"
+                     " WHERE id = ?", (*guardar.values(), modelo_id))
+        atual.update(guardar)
     proxima = conn.execute("SELECT MAX(versao) FROM fito_modelo_doenca WHERE doenca_en = ?",
                            (atual["doenca_en"],)).fetchone()[0] + 1
     for k in ("id", "atualizado_em", "atualizado_por"):
@@ -5791,24 +5838,53 @@ def fito_previsao(site_name, doenca_en, data_rodada=None):
     return [dict(r) for r in rows]
 
 
+_FITO_ACERTO_SQL = (
+    "SELECT p.site_name AS site_name, p.doenca_en AS doenca_en, p.irf_faixa AS faixa, COUNT(*) AS previsoes,"
+    " SUM(CASE WHEN i.severidade_dia > 0 THEN 1 ELSE 0 END) AS com_evento"
+    " FROM fito_previsao_diaria p JOIN fito_indice_diario i ON i.site_name = p.site_name"
+    " AND i.doenca_en = p.doenca_en AND i.data = p.data_alvo WHERE p.data_alvo < ?"
+    " GROUP BY p.site_name, p.doenca_en, p.irf_faixa")
+
+
 def fito_acerto_previsoes(antes_de, site_name=None, doenca_en=None):
     """Acerto por faixa do IRF previsto pro dia: {faixa: {previsoes, com_evento}} -- previsoes de dias ja' passados
-    (data_alvo < antes_de) com o dia calculado; "com evento" = evento observado terminou naquele dia."""
-    sql = ("SELECT p.irf_faixa AS faixa, COUNT(*) AS previsoes,"
-           " SUM(CASE WHEN i.severidade_dia > 0 THEN 1 ELSE 0 END) AS com_evento"
-           " FROM fito_previsao_diaria p JOIN fito_indice_diario i ON i.site_name = p.site_name"
-           " AND i.doenca_en = p.doenca_en AND i.data = p.data_alvo WHERE p.data_alvo < ?")
-    args = [antes_de]
+    (data_alvo < antes_de) com o dia calculado; "com evento" = evento observado terminou naquele dia. Soma o
+    detalhe ainda guardado com o resumo das previsoes ja' apagadas (`fito_limpar_previsoes`)."""
+    filtro, args = "", []
     if site_name:
-        sql += " AND p.site_name = ?"
+        filtro += " AND site_name = ?"
         args.append(site_name)
     if doenca_en:
-        sql += " AND p.doenca_en = ?"
+        filtro += " AND doenca_en = ?"
         args.append(doenca_en)
     conn = get_db()
-    rows = conn.execute(sql + " GROUP BY p.irf_faixa", args).fetchall()
+    rows = conn.execute(
+        f"SELECT faixa, SUM(previsoes) AS previsoes, SUM(com_evento) AS com_evento FROM ({_FITO_ACERTO_SQL}"
+        f" UNION ALL SELECT site_name, doenca_en, faixa, previsoes, com_evento FROM fito_acerto_resumo)"
+        f" WHERE 1 = 1{filtro} GROUP BY faixa", [antes_de, *args]).fetchall()
     conn.close()
     return {r["faixa"]: {"previsoes": r["previsoes"], "com_evento": r["com_evento"] or 0} for r in rows}
+
+
+FITO_PREVISAO_DIAS_DETALHE = 30
+
+
+def fito_limpar_previsoes(antes_de):
+    """Previsoes com dia alvo antes de `antes_de` viram uma linha de resumo do acerto (fazenda, doenca, faixa) e o
+    detalhe e' apagado (pedido do Alan, 10/12/2026: a tabela crescia ~5 linhas por fazenda e doenca por dia).
+    Devolve quantas linhas de detalhe sairam."""
+    conn = get_db()
+    resumo = conn.execute(_FITO_ACERTO_SQL, (antes_de,)).fetchall()
+    agora = _agora_cuiaba()
+    conn.executemany(
+        "INSERT INTO fito_acerto_resumo (site_name, doenca_en, faixa, previsoes, com_evento, ate, gravado_em)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [(r["site_name"], r["doenca_en"], r["faixa"], r["previsoes"], r["com_evento"] or 0, antes_de, agora)
+         for r in resumo])
+    apagadas = conn.execute("DELETE FROM fito_previsao_diaria WHERE data_alvo < ?", (antes_de,)).rowcount
+    conn.commit()
+    conn.close()
+    return apagadas
 
 
 def fito_iniciar_processamento(tipo, disparado_por=None):

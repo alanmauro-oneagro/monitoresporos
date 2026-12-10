@@ -693,7 +693,88 @@ class InteligenciaDoencasBrasilTest(unittest.TestCase):
         conn.close()
         webapp._fito_sincronizar_modelos()
         m = models.fito_modelos(self.NOVA, so_ativos=True)[0]
-        self.assertEqual((m["temp_min"], m["molhamento_min_h"], m["segue_cadastro"]), (20, 6, 1))
+        # Sem copia: o modelo segue o cadastro de verdade (sem pesquisa e em branco la' = falta).
+        self.assertEqual((m["temp_min"], m["molhamento_min_h"], m["segue_cadastro"]), (None, None, 1))
+
+    def test_germinacao_sem_copia_no_modelo(self):
+        self._criar_doencas()
+        webapp._fito_sincronizar_modelos()
+        m = models.fito_modelos(self.NOVA, so_ativos=True)[0]
+        conn = models.get_db()
+        linha = dict(conn.execute("SELECT temp_min, temp_max, ur_min, molhamento_min_h, culturas"
+                                  " FROM fito_modelo_doenca WHERE id = ?", (m["id"],)).fetchone())
+        conn.close()
+        self.assertEqual(linha, {"temp_min": None, "temp_max": None, "ur_min": None, "molhamento_min_h": None,
+                                 "culturas": "[]"})
+        self.assertEqual(m["temp_min"], 18)
+        models.save_disease_germ_limits(self.NOVA, 17, 29, 85, 9, False)
+        self.assertEqual(models.fito_modelos(self.NOVA, so_ativos=True)[0]["temp_min"], 17)
+        # Salvar outro campo na tela nao copia a germinacao.
+        r = self._logado(models.MASTER_PRINCIPAL).post(f"/inteligencia/modelo/{m['id']}", data={
+            "temp_min": "17", "temp_max": "29", "ur_min": "85", "molhamento_min_h": "9", "janela_iih_dias": "10",
+            "segue_cadastro_enviado": "1", "segue_cadastro": "1"}, headers={"X-Autosave": "1"})
+        self.assertEqual(r.status_code, 200)
+        conn = models.get_db()
+        linha = dict(conn.execute("SELECT temp_min, janela_iih_dias, segue_cadastro FROM fito_modelo_doenca"
+                                  " WHERE id = ?", (m["id"],)).fetchone())
+        conn.close()
+        self.assertEqual(linha, {"temp_min": None, "janela_iih_dias": 10, "segue_cadastro": 1})
+        # Nova versao: a anterior vai pro historico com os valores daquele momento.
+        novo = models.fito_nova_versao(m["id"], por="teste")
+        antiga = models.fito_modelo(m["id"])
+        self.assertEqual((antiga["temp_min"], antiga["segue_cadastro"], antiga["ativo"]), (17, 0, 0))
+        webapp._fito_sincronizar_modelos()
+        self.assertEqual(models.fito_modelo(novo)["temp_min"], 17)
+
+    def test_busca_por_nome_comum_e_oidio(self):
+        self._criar_doencas()
+        conn = models.get_db()
+        conn.execute("INSERT INTO disease_translations (display_name_en, nome_pt, nome_cientifico) VALUES"
+                     " ('Zzz Septoria Fito', 'Zzz Septoriose', 'Two Celled Spore'),"
+                     " ('Zzz Powdery Fito', 'Zzz Oídio', 'Erysiphe spp. & Podosphaera spp.')")
+        conn.commit()
+        conn.close()
+        try:
+            cadastro = webapp._fito_doencas_brasil()
+            sep, oid = cadastro["Zzz Septoria Fito"], cadastro["Zzz Powdery Fito"]
+            self.assertEqual((sep["temp_min"], sep["molhamento_min_h"], sep["origem"]), (15, 6, "pesquisa"))
+            self.assertIn("septoria", sep["busca"])
+            self.assertEqual((oid["molhamento_min_h"], oid["agua_livre_inibe"], oid.get("horas_ur")),
+                             (webapp.FITO_HORAS_UR_SEM_MOLHAMENTO, True, True))
+            c = self._logado(models.MASTER_PRINCIPAL)
+            r = c.post("/inteligencia/buscar-faltantes")
+            self.assertEqual(r.status_code, 302)
+            info = models.get_all_disease_info()
+            self.assertEqual((info["Zzz Septoria Fito"]["germ_temp_min"], info["Zzz Septoria Fito"]["germ_molhamento_horas"]),
+                             (15, 6))
+            # Oidio: as horas de UR alta sao so' do motor; Doenças e Culturas continua sem molhamento.
+            self.assertEqual((info["Zzz Powdery Fito"]["germ_temp_min"], info["Zzz Powdery Fito"]["germ_molhamento_horas"]),
+                             (20, None))
+            html = c.get("/inteligencia").get_data(as_text=True)
+            self.assertIn("Buscar dados faltantes", html)
+        finally:
+            conn = models.get_db()
+            conn.execute("DELETE FROM disease_translations WHERE display_name_en IN ('Zzz Septoria Fito', 'Zzz Powdery Fito')")
+            conn.execute("DELETE FROM fito_modelo_doenca WHERE doenca_en IN ('Zzz Septoria Fito', 'Zzz Powdery Fito')")
+            conn.commit()
+            conn.close()
+
+    def test_previsoes_antigas_viram_resumo(self):
+        conn = models.get_db()
+        conn.execute("DELETE FROM fito_acerto_resumo WHERE site_name = 'Zzz Resumo'")
+        conn.commit()
+        conn.close()
+        models.fito_gravar_previsao([
+            {"site_name": "Zzz Resumo", "doenca_en": "Zzz D", "data_rodada": "2026-01-01", "data_alvo": f"2026-01-0{d}",
+             "irf_faixa": "Alto", "irf": 80} for d in (2, 3)])
+        models.fito_gravar_indices([
+            {"site_name": "Zzz Resumo", "doenca_en": "Zzz D", "data": "2026-01-02", "severidade_dia": 1},
+            {"site_name": "Zzz Resumo", "doenca_en": "Zzz D", "data": "2026-01-03", "severidade_dia": 0}])
+        antes = models.fito_acerto_previsoes("2026-02-01", "Zzz Resumo")
+        self.assertEqual(antes, {"Alto": {"previsoes": 2, "com_evento": 1}})
+        self.assertEqual(models.fito_limpar_previsoes("2026-02-01") >= 2, True)
+        self.assertEqual(models.fito_previsao("Zzz Resumo", "Zzz D"), [])
+        self.assertEqual(models.fito_acerto_previsoes("2026-02-01", "Zzz Resumo"), antes)
 
     def test_fundir_doencas_deixa_uma_versao_ativa(self):
         self._criar_doencas()
