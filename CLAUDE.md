@@ -880,6 +880,12 @@ site tem que entrar la'.
   recolhido em "📎 Anexar CAR" (`<details>`); sairam o template sem uso `cliente_cadastro.html` e
   7 funcoes sem uso do models.py (set_ndvi_oculta, set_whatsapp_send_hour, get_whatsapp_days(_pdf),
   delete_farm_ndvi_historico_de_site, atualizar_cliente_ponto, get_plano_fazenda).
+- **Graficos: 14 dias + 5 de previsao** (pedido do Alan, 10/12/2026: 100 dias espremidos ficavam ilegiveis): a aba
+  Gráficos tem o seletor "Período" (`#filtroPeriodo`: 14 [padrao], 7 ou 30 dias + 5 de previsao, ou "Escolher datas",
+  que mostra Data inicial/final). O periodo fica nos filtros da conta (`graficos_filtros.periodo`); a data inicial
+  guardada so' vale com "Escolher datas" (filtro antigo sem periodo volta pros 14 dias). Nos graficos de esporos e
+  de risco a previsao fica num fundo cinza com "Previsão" e uma linha tracejada em "Hoje" (plugin `previsaoArea`);
+  eixo das datas sem girar, no maximo 7 datas no celular.
 - **Graficos com metade da altura no celular** (pedido do Alan, 07/12/2026; tela < 576 px): aba Gráficos do site
   (`.graf-canvas-wrap` 400 -> 200 px), "📈 Esporos por M³" de Recomendações (180 -> 90 px) e Gráficos do app
   (`.grafico-doenca` 220 -> 110 px). No computador nada mudou; a rosa dos ventos ficou como estava.

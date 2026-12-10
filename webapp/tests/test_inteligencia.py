@@ -472,7 +472,7 @@ class InteligenciaE3ProcessamentoTest(unittest.TestCase):
         hoje = self.hoje.isoformat()
         self.assertEqual(max(indices_), hoje)  # IIH so' ate' hoje
         observados = [d for d in self.dias if d < hoje] + ([hoje] if f"{hoje}T13:00" < agora else [])
-        sev = 14 / 12
+        sev = round(14 / 12, 3)  # a severidade gravada no evento (3 casas) e' a que entra no IIH
         esperado = round(min(100, 100 * sum(sev * 0.5 * 0.9 ** k for k in range(len(observados))) / 2), 1)
         self.assertEqual(indices_[observados[-1]]["iih"], esperado)
         # Rodar de novo nao duplica.

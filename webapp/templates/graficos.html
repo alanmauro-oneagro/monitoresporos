@@ -30,13 +30,22 @@
 <div class="card shadow-sm mb-4">
     <div class="card-body">
         <div class="row g-3 align-items-end">
-            <div class="col-6 col-md-2">
+            <div class="col-12 col-md-3">
+                <label class="form-label small text-muted mb-1" for="filtroPeriodo">Período</label>
+                <select id="filtroPeriodo" class="form-select form-select-sm">
+                    <option value="14">14 dias + 5 de previsão</option>
+                    <option value="7">7 dias + 5 de previsão</option>
+                    <option value="30">30 dias + 5 de previsão</option>
+                    <option value="datas">Escolher datas</option>
+                </select>
+            </div>
+            <div class="col-6 col-md-2 periodo-datas d-none">
                 <label class="form-label small text-muted mb-1">Data inicial</label>
                 <input type="date" id="filtroInicio" class="form-control form-control-sm" value="{{ inicio }}">
             </div>
-            <div class="col-6 col-md-2">
+            <div class="col-6 col-md-2 periodo-datas d-none">
                 <label class="form-label small text-muted mb-1">Data final</label>
-                <input type="date" id="filtroFim" class="form-control form-control-sm" value="{{ fim }}">
+                <input type="date" id="filtroFim" class="form-control form-control-sm" value="{{ fim }}" data-hoje="{{ fim }}">
             </div>
             <div class="col-md-3">
                 <label class="form-label small text-muted mb-1 d-block">País</label>
@@ -141,6 +150,44 @@
         },
     };
     Chart.register(colorBandsPlugin);
+
+    // Previsao (pedido do Alan, 10/12/2026): os dias depois de hoje ficam
+    // num fundo cinza com "Previsão" no topo e uma linha tracejada em "Hoje".
+    var previsaoPlugin = {
+        id: 'previsaoArea',
+        beforeDatasetsDraw: function (chart) {
+            var opts = chart.config.options.plugins && chart.config.options.plugins.previsaoArea;
+            if (!opts || !opts.dias) return;
+            var x = chart.scales.x;
+            var n = chart.data.labels.length;
+            if (!x || n < 2 || opts.dias >= n) return;
+            var area = chart.chartArea;
+            var ctx = chart.ctx;
+            var passo = x.getPixelForValue(1) - x.getPixelForValue(0);
+            var xHoje = x.getPixelForValue(n - opts.dias - 1);
+            var xIni = xHoje + passo / 2;
+            ctx.save();
+            ctx.fillStyle = 'rgba(108, 117, 125, 0.16)';
+            ctx.fillRect(xIni, area.top, area.right - xIni, area.bottom - area.top);
+            ctx.strokeStyle = '#495057';
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.moveTo(xHoje, area.top);
+            ctx.lineTo(xHoje, area.bottom);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = '#495057';
+            ctx.font = 'bold 10px system-ui, sans-serif';
+            ctx.textBaseline = 'bottom';
+            ctx.textAlign = 'center';
+            ctx.fillText('Previsão', (xIni + area.right) / 2, area.top - 2);
+            ctx.textAlign = 'right';
+            ctx.fillText('Hoje', xHoje - 3, area.top - 2);
+            ctx.restore();
+        },
+    };
+    Chart.register(previsaoPlugin);
 
     // Marcas de TS/Sulco/Folha (aba Anotacoes de Safra) e Plantio (Dados
     // de Plantio), um icone por tipo pra' identificar de longe sem
@@ -355,8 +402,10 @@
     // explicito do usuario.
     var FILTROS_STORAGE_KEY = 'oneagro_graficos_filtros';
     function salvarFiltros() {
+        var periodo = document.getElementById('filtroPeriodo').value;
         window.OneAgroPrefs.set('graficos_filtros', {
-            inicio: document.getElementById('filtroInicio').value,
+            periodo: periodo,
+            inicio: periodo === 'datas' ? document.getElementById('filtroInicio').value : '',
             pais: Array.from(document.querySelectorAll('.filtro-pais:checked')).map(function (el) { return el.value; }),
             estacao: Array.from(document.querySelectorAll('.filtro-estacao:checked')).map(function (el) { return el.value; }),
             cultura: document.getElementById('filtroCultura').value,
@@ -373,7 +422,12 @@
             try { f = JSON.parse(bruto); } catch (e) { return; }
             window.OneAgroPrefs.set('graficos_filtros', f);  // migra o filtro antigo do navegador pra conta
         }
-        if (f.inicio) document.getElementById('filtroInicio').value = f.inicio;
+        // Periodo (pedido do Alan, 10/12/2026): abre em 14 dias + 5 de previsao;
+        // a data inicial guardada so' vale com "Escolher datas" (filtro antigo sem
+        // periodo -- ex.: 01/09 esquecido -- volta pro padrao).
+        var selPeriodo = document.getElementById('filtroPeriodo');
+        if (f.periodo && Array.from(selPeriodo.options).some(function (o) { return o.value === f.periodo; })) selPeriodo.value = f.periodo;
+        if (selPeriodo.value === 'datas' && f.inicio) document.getElementById('filtroInicio').value = f.inicio;
         if (Array.isArray(f.pais)) {
             document.querySelectorAll('.filtro-pais').forEach(function (el) { el.checked = f.pais.indexOf(el.value) !== -1; });
         } else if (Array.isArray(f.estado)) {
@@ -394,7 +448,20 @@
             if (Array.from(selPlano.options).some(function (o) { return o.value === f.plano; })) selPlano.value = f.plano;
         }
     }
+    function aplicarPeriodo() {
+        var periodo = document.getElementById('filtroPeriodo').value;
+        var datas = periodo === 'datas';
+        document.querySelectorAll('.periodo-datas').forEach(function (el) { el.classList.toggle('d-none', !datas); });
+        if (datas) return;
+        var fimEl = document.getElementById('filtroFim');
+        var hoje = fimEl.dataset.hoje;
+        var d = new Date(hoje + 'T12:00:00');
+        d.setDate(d.getDate() - parseInt(periodo, 10));
+        fimEl.value = hoje;
+        document.getElementById('filtroInicio').value = d.toISOString().slice(0, 10);
+    }
     restaurarFiltros();
+    aplicarPeriodo();
     filtrarEstacoesPorPais();
     atualizarResumos();
 
@@ -408,6 +475,7 @@
         clearTimeout(debounceTimer);
         debounceTimer = setTimeout(carregar, 600);
     }
+    document.getElementById('filtroPeriodo').addEventListener('change', function () { aplicarPeriodo(); agendarRecarga(); salvarFiltros(); });
     document.getElementById('filtroInicio').addEventListener('change', agendarRecarga);
     document.getElementById('filtroFim').addEventListener('change', agendarRecarga);
     document.querySelectorAll('.filtro-pais, .filtro-estacao').forEach(function (el) {
@@ -518,7 +586,7 @@
         });
     }
 
-    function montarGraficoEsporos(doenca, labels, anotacoesPorSite, dias) {
+    function montarGraficoEsporos(doenca, labels, anotacoesPorSite, dias, numPrevisao) {
         var wrap = document.createElement('div');
         wrap.className = 'card shadow-sm mb-4 graf-card';
         wrap.innerHTML = '<div class="card-body"><h6 class="mb-2">' + doenca.doenca_pt + ' &mdash; Esporos por M³</h6><div class="graf-canvas-wrap"><canvas></canvas></div></div>';
@@ -592,7 +660,7 @@
                         ticks: { font: { size: fonteLegenda } },
                     },
                     x: {
-                        ticks: { font: { size: fonteLegenda } },
+                        ticks: { font: { size: fonteLegenda }, maxRotation: 0, autoSkip: true, maxTicksLimit: telaEstreita ? 7 : 20 },
                     },
                 },
                 plugins: {
@@ -605,6 +673,7 @@
                         },
                     },
                     colorBands: limites,
+                    previsaoArea: { dias: numPrevisao || 0 },
                     anotacoes: anotacoesPorIndice,
                     tooltip: {
                         callbacks: {
@@ -682,7 +751,7 @@
                         ticks: { font: { size: fonteLegenda } },
                     },
                     x: {
-                        ticks: { font: { size: fonteLegenda } },
+                        ticks: { font: { size: fonteLegenda }, maxRotation: 0, autoSkip: true, maxTicksLimit: telaEstreita ? 7 : 20 },
                     },
                 },
                 plugins: {
@@ -702,6 +771,7 @@
                     // proprio de faixa; o vermelho fica nos ultimos 20%
                     // (80-100) pra' representar a zona de maior risco.
                     colorBands: { scale: 'yRisco', warn: 50, danger: 80, maximo: 100 },
+                    previsaoArea: { dias: numPrev },
                     anotacoes: anotacoesPorIndice,
                     tooltip: {
                         callbacks: {
@@ -743,7 +813,7 @@
                 var anotacoesPorSite = data.anotacoes || {};
                 data.doencas.forEach(function (doenca) {
                     charts[doenca.doenca_en] = {
-                        esporos: montarGraficoEsporos(doenca, labels, anotacoesPorSite, data.dias),
+                        esporos: montarGraficoEsporos(doenca, labels, anotacoesPorSite, data.dias, data.num_dias_previsao),
                         risco: montarGraficoRisco(doenca, labels, data.num_dias_previsao, anotacoesPorSite, data.dias),
                     };
                 });
