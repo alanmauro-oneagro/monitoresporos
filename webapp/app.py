@@ -4205,7 +4205,7 @@ def inteligencia():
         protecao_param=fito_protecao.parametros(doenca_escolhida or {}),
         ultimo_dia=models.get_setting("fito_ultimo_dia"), analise=analise, campo=campo, historico=historico,
         inicio_historico=fito_inoculo.INICIO_HISTORICO, limite_arquivo=weather_forecast.LIMITE_ARQUIVO,
-        alertas=alertas, regras_alerta=regras_alerta, gravidades=fito_alertas.GRAVIDADES,
+        alertas=alertas, alertas_por_cliente=_fito_alertas_por_cliente(alertas), regras_alerta=regras_alerta, gravidades=fito_alertas.GRAVIDADES,
         parametros_alerta=fito_alertas.PARAMETROS,
         alertas_fazenda=[a for a in alertas if escolhida and a["site_name"] == escolhida["site_name"]],
     )
@@ -4242,8 +4242,12 @@ def _fito_tela_alertas(ativos, traducoes):
         r["texto"] = fito_alertas.descricao(r)
     nomes = {m["doenca_en"]: m["nome_pt"] for m in ativos}
     alertas = models.fito_alertas(desde=(_hoje_cuiaba() - timedelta(days=30)).isoformat())
+    clientes = {}
     for a in alertas:
         a["nome_fazenda"] = _nome_exibicao(a["site_name"])
+        if a["site_name"] not in clientes:
+            clientes[a["site_name"]] = _cliente_drive_da_fazenda(a["site_name"])
+        a["cliente"] = clientes[a["site_name"]]
         a["nome_doenca"] = (nomes.get(a["doenca_en"]) or (traducoes.get(a["doenca_en"]) or {}).get("nome_pt")
                             or a["doenca_en"]) if a["doenca_en"] else ""
         a["titulo"] = (por_codigo.get(a["regra_codigo"]) or {}).get("titulo", a["regra_codigo"])
@@ -4251,6 +4255,26 @@ def _fito_tela_alertas(ativos, traducoes):
     alertas.sort(key=lambda a: (estado.get(a["estado"], 3), fito_alertas.ORDEM_GRAVIDADE.get(a["gravidade"], 3),
                                 -int(a["data_ultima"].replace("-", "")), a["nome_fazenda"].lower()))
     return alertas, regras
+
+
+def _fito_alertas_por_cliente(alertas):
+    """Alertas agrupados pelo cliente da fazenda (o mesmo nome da pasta do Drive: grupo economico > dono > usuario
+    ligado > "Sem cliente"); clientes com mais alertas abertos primeiro, "Sem cliente" no fim."""
+    grupos = {}
+    for a in alertas:
+        g = grupos.setdefault(a["cliente"], {"cliente": a["cliente"], "alertas": [], "fazendas": set()})
+        g["alertas"].append(a)
+        g["fazendas"].add(a["site_name"])
+    lista = list(grupos.values())
+    for g in lista:
+        g["abertos"] = sum(1 for a in g["alertas"] if a["estado"] == "aberto")
+        g["vistos"] = sum(1 for a in g["alertas"] if a["estado"] == "visto")
+        g["resolvidos"] = sum(1 for a in g["alertas"] if a["estado"] == "resolvido")
+        g["altas"] = sum(1 for a in g["alertas"] if a["estado"] == "aberto" and a["gravidade"] == "alta")
+        g["fazendas"] = len(g["fazendas"])
+    lista.sort(key=lambda g: (g["cliente"] == "Sem cliente", -g["abertos"], -g["altas"], -g["vistos"],
+                              g["cliente"].lower()))
+    return lista
 
 
 @app.route("/inteligencia/alerta/<int:alerta_id>/<acao>", methods=["POST"])

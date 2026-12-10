@@ -32,7 +32,7 @@
 
 {% macro tabela_alertas(lista, id_tabela, com_fazenda=True) %}
 <div class="table-responsive">
-    <table class="table table-sm align-middle mb-0 fito-tabela fito-alertas" id="{{ id_tabela }}">
+    <table class="table table-sm align-middle mb-0 fito-tabela fito-alertas"{% if id_tabela %} id="{{ id_tabela }}"{% endif %}>
         <thead><tr><th>Estado</th><th>Gravidade</th>{% if com_fazenda %}<th>Fazenda</th>{% endif %}<th>Doença</th><th>Alerta</th><th>Período</th><th></th></tr></thead>
         <tbody>
         {% for a in lista %}
@@ -78,7 +78,20 @@
         </div>
         <p class="small text-muted mb-2">Modo sombra: só o Master vê. O mesmo alerta não se repete enquanto a condição continua; quando ela acaba, ele é resolvido sozinho. Visto ou resolvido que piora volta a aberto. A 1ª rodada (e "Refazer todo o histórico") simula os últimos 30 dias.</p>
         {% if alertas %}
-        {{ tabela_alertas(alertas, 'tabela-alertas') }}
+        <div id="alertas-clientes">
+        {% for g in alertas_por_cliente %}
+        <details class="border rounded px-2 py-1 mb-2 grupo-alertas" data-cliente="{{ g.cliente }}" {% if g.abertos %}open{% endif %}>
+            <summary class="d-flex flex-wrap align-items-center gap-1">
+                <span class="seta"></span><span class="fw-bold grupo-toggle">👤 {{ g.cliente }}</span>
+                <span class="badge bg-light text-dark border">{{ g.fazendas }} fazenda(s)</span>
+                {% if g.abertos %}<span class="badge bg-danger">{{ g.abertos }} aberto(s){% if g.altas %} · {{ g.altas }} alta(s){% endif %}</span>{% endif %}
+                {% if g.vistos %}<span class="badge bg-secondary">{{ g.vistos }} visto(s)</span>{% endif %}
+                {% if g.resolvidos %}<span class="badge bg-light text-dark border">{{ g.resolvidos }} resolvido(s)</span>{% endif %}
+            </summary>
+            <div class="mt-1">{{ tabela_alertas(g.alertas, None) }}</div>
+        </details>
+        {% endfor %}
+        </div>
         <p class="small text-muted mt-2 mb-0" id="alertas-vazio" hidden>Nenhum alerta neste filtro.</p>
         {% else %}
         <p class="small text-muted mb-0">Nenhum alerta nos últimos 30 dias.</p>
@@ -661,14 +674,19 @@
 (function () {
     var filtro = "pendentes";
     function aplicarFiltro() {
-        var tabela = document.getElementById("tabela-alertas");
-        if (!tabela) return;
+        var raiz = document.getElementById("alertas-clientes");
+        if (!raiz) return;
         var visiveis = 0;
-        tabela.querySelectorAll("tbody tr").forEach(function (tr) {
-            var e = tr.dataset.estado;
-            var mostra = filtro === "todos" || (filtro === "resolvido" ? e === "resolvido" : e !== "resolvido");
-            tr.hidden = !mostra;
-            if (mostra) visiveis++;
+        raiz.querySelectorAll(".grupo-alertas").forEach(function (g) {
+            var noGrupo = 0;
+            g.querySelectorAll("tbody tr").forEach(function (tr) {
+                var e = tr.dataset.estado;
+                var mostra = filtro === "todos" || (filtro === "resolvido" ? e === "resolvido" : e !== "resolvido");
+                tr.hidden = !mostra;
+                if (mostra) noGrupo++;
+            });
+            g.hidden = noGrupo === 0;
+            visiveis += noGrupo;
         });
         var vazio = document.getElementById("alertas-vazio");
         if (vazio) vazio.hidden = visiveis > 0;

@@ -1185,6 +1185,16 @@ class InteligenciaE6Test(unittest.TestCase):
         self.assertIn('id="alertas"', html)
         self.assertIn("Preparar aplicação", html)
         self.assertIn('id="regra-falta_dado"', html)
+        with webapp.app.test_request_context():
+            cliente = webapp._cliente_drive_da_fazenda(self.SITE)
+        self.assertIn(f'data-cliente="{cliente}"', html)
+        grupos = webapp._fito_alertas_por_cliente([
+            {"cliente": "Sem cliente", "site_name": "a", "estado": "aberto", "gravidade": "alta"},
+            {"cliente": "Grupo B", "site_name": "b", "estado": "aberto", "gravidade": "media"},
+            {"cliente": "Grupo B", "site_name": "c", "estado": "resolvido", "gravidade": "alta"},
+            {"cliente": "Grupo A", "site_name": "d", "estado": "visto", "gravidade": "alta"}])
+        self.assertEqual([(g["cliente"], g["abertos"], g["fazendas"]) for g in grupos],
+                         [("Grupo B", 1, 2), ("Grupo A", 0, 1), ("Sem cliente", 1, 1)])
         r = c.post(f"/inteligencia/alerta/{meus[0]['id']}/visto", headers={"X-Autosave": "1"})
         self.assertEqual(r.get_json()["estado"], "visto")
         self.assertEqual(self._meus()[0]["estado"], "visto")
